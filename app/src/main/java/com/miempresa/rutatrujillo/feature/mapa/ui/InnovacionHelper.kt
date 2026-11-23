@@ -207,4 +207,20 @@ object InnovacionHelper {
             context.startActivity(intent)
         } catch (_: Exception) {}
     }
+
+    /**
+     * ALERTA COPILOTO POR VOZ PARA CONDUCTOR (MANOS LIBRES)
+     * Avisa al chofer con anticipación los pasajeros esperando en el próximo paradero.
+     */
+    fun anunciarPasajerosConductor(context: Context, cantidad: Int, paradero: String) {
+        inicializarVoz(context)
+        val mensaje = if (cantidad > 1) {
+            "Atención: $cantidad pasajeros esperando en $paradero."
+        } else {
+            "Atención: Un pasajero esperando en $paradero."
+        }
+        if (ttsReady) {
+            tts?.speak(mensaje, TextToSpeech.QUEUE_FLUSH, null, "tts_conductor_${System.currentTimeMillis()}")
+        }
+    }
 }

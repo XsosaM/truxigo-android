@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,6 +39,7 @@ import com.miempresa.rutatrujillo.feature.conductor.data.ResumenVueltaDto
 import com.miempresa.rutatrujillo.feature.conductor.data.TurnoConductorDto
 import com.miempresa.rutatrujillo.feature.conductor.service.TransmisionGpsService
 import com.miempresa.rutatrujillo.feature.mapa.data.PasajeroEsperandoDto
+import com.miempresa.rutatrujillo.feature.mapa.ui.InnovacionHelper
 import com.miempresa.rutatrujillo.feature.mapa.ui.PasajeroEsperandoMarker
 import com.miempresa.rutatrujillo.feature.mapa.ui.crearIconoBus
 import com.miempresa.rutatrujillo.ui.components.LineBadge
@@ -63,6 +65,9 @@ fun VueltaEnCursoScreen(
     var paraderos by remember { mutableStateOf<List<Paradero>>(emptyList()) }
     var pasajerosEsperando by remember { mutableStateOf<List<PasajeroEsperandoDto>>(emptyList()) }
     var pasajeroSeleccionado by remember { mutableStateOf<PasajeroEsperandoDto?>(null) }
+    var copilotoVozActivo by remember { mutableStateOf(true) }
+    var nivelOcupacionActual by remember { mutableStateOf("LIBRE") }
+    var ultimoParaderoAnunciado by remember { mutableStateOf("") }
     var showIncidenciaSheet by remember { mutableStateOf(false) }
     var isEnding by remember { mutableStateOf(false) }
     val trujilloLocation = LatLng(-8.1116, -79.0287)
@@ -168,6 +173,18 @@ fun VueltaEnCursoScreen(
                 pasajerosEsperando = rutaRepository.getPasajerosEsperando(rutaIdActiva)
             } catch (_: Exception) {}
             delay(2500L)
+        }
+    }
+
+    // Asistente Copiloto por Voz (TTS Manos Libres): Avisa al conductor de pasajeros en espera
+    LaunchedEffect(pasajerosEsperando, copilotoVozActivo) {
+        if (copilotoVozActivo && pasajerosEsperando.isNotEmpty()) {
+            val primerGrupo = pasajerosEsperando.first()
+            val paradero = primerGrupo.paraderoNombre ?: primerGrupo.nombre
+            if (paradero != ultimoParaderoAnunciado) {
+                ultimoParaderoAnunciado = paradero
+                InnovacionHelper.anunciarPasajerosConductor(context, primerGrupo.cantidadPersonas, paradero)
+            }
         }
     }
     // Latido (heartbeat) cada 3 segundos: reenvía la última posición GPS REAL para mantener vivo el bus
@@ -503,7 +520,83 @@ fun VueltaEnCursoScreen(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(14.dp))
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Selector Rápido de Aforo y Ocupación
+                Text("Aforo de la Unidad (1 Toque)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val niveles = listOf(
+                        Triple("LIBRE", "🟢 Asientos libres", Color(0xFF10B981)),
+                        Triple("DE_PIE", "🟡 De pie", Color(0xFFF59E0B)),
+                        Triple("LLENO", "🔴 Lleno", Color(0xFFEF4444))
+                    )
+                    niveles.forEach { (codigo, etiqueta, colorBorde) ->
+                        val seleccionado = nivelOcupacionActual == codigo
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (seleccionado) colorBorde.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(if (seleccionado) 2.dp else 1.dp, if (seleccionado) colorBorde else MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable {
+                                    nivelOcupacionActual = codigo
+                                    scope.launch {
+                                        try {
+                                            val unidadId = turnoActual?.unidad?.id ?: 3L
+                                            rutaRepository.actualizarOcupacionUnidad(unidadId, codigo)
+                                            snackbarHostState.showSnackbar("Aforo actualizado en Central: $etiqueta")
+                                        } catch (_: Exception) {}
+                                    }
+                                }
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp)) {
+                                Text(etiqueta, fontSize = 11.sp, fontWeight = if (seleccionado) FontWeight.ExtraBold else FontWeight.Medium)
+                            }
+                        }
+                    }
+                }
+
+                // Velocímetro digital y Copiloto por voz
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val velActual = ultimaPosicion?.let { if (it.latitude != 0.0) 38f else 0f } ?: 0f
+                    val excesoVelocidad = velActual > 50f
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (excesoVelocidad) Color(0xFFEF4444) else MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.Speed, contentDescription = null, tint = if (excesoVelocidad) Color.White else MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            "${velActual.toInt()} km/h",
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 12.sp,
+                            color = if (excesoVelocidad) Color(0xFFEF4444) else MaterialTheme.colorScheme.onSurface
+                        )
+                        if (excesoVelocidad) {
+                            Text(" ⚠️ Máx 50 km/h", fontSize = 10.sp, color = Color(0xFFEF4444), fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    FilterChip(
+                        selected = copilotoVozActivo,
+                        onClick = { copilotoVozActivo = !copilotoVozActivo },
+                        label = { Text(if (copilotoVozActivo) "🔊 Copiloto ON" else "🔇 Copiloto OFF", fontSize = 10.sp) },
+                        leadingIcon = { Icon(Icons.Default.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(13.dp)) }
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)

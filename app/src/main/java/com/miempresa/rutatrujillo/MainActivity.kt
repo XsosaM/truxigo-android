@@ -28,44 +28,55 @@ class MainActivity : ComponentActivity() {
         setContent {
             RutaTrujilloTheme {
                 val context = LocalContext.current
-                val isLoggedIn = AuthRepository.isLoggedIn(context)
-                val navController = rememberNavController()
-                val navBackStackEntry by navController.currentBackStackEntryAsState()
-                val currentRoute = navBackStackEntry?.destination?.route
+                val isConductorApp = BuildConfig.APP_ROLE == "CONDUCTOR"
 
-                Scaffold(
-                    bottomBar = {
-                        if (currentRoute in listOf("mapa", "lineas", "guardados", "alertas")) {
-                            BottomNavigationBar(
-                                currentRoute = currentRoute,
-                                onItemSelected = { route ->
-                                    navController.navigate(route) {
-                                        popUpTo(navController.graph.startDestinationId) { saveState = true }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                }
-                            )
+                if (isConductorApp) {
+                    // App dedicada y exclusiva para el Conductor
+                    ConductorNavGraph(
+                        onExitConductorMode = {
+                            finish()
                         }
-                    }
-                ) { innerPadding ->
-                    NavHost(
-                        navController = navController,
-                        startDestination = if (isLoggedIn) "mapa" else "login",
-                        modifier = Modifier.padding(innerPadding)
-                    ) {
-                        composable("login") {
-                            LoginScreen(
-                                onLoginSuccess = {
-                                    navController.navigate("mapa") {
-                                        popUpTo("login") { inclusive = true }
+                    )
+                } else {
+                    // App dedicada y exclusiva para el Pasajero
+                    val isLoggedIn = AuthRepository.isLoggedIn(context)
+                    val navController = rememberNavController()
+                    val navBackStackEntry by navController.currentBackStackEntryAsState()
+                    val currentRoute = navBackStackEntry?.destination?.route
+
+                    Scaffold(
+                        bottomBar = {
+                            if (currentRoute in listOf("mapa", "lineas", "guardados", "alertas")) {
+                                BottomNavigationBar(
+                                    currentRoute = currentRoute,
+                                    onItemSelected = { route ->
+                                        navController.navigate(route) {
+                                            popUpTo(navController.graph.startDestinationId) { saveState = true }
+                                            launchSingleTop = true
+                                            restoreState = true
+                                        }
                                     }
-                                },
-                                onNavigateToRegister = {
-                                    navController.navigate("register")
-                                }
-                            )
+                                )
+                            }
                         }
+                    ) { innerPadding ->
+                        NavHost(
+                            navController = navController,
+                            startDestination = if (isLoggedIn) "mapa" else "login",
+                            modifier = Modifier.padding(innerPadding)
+                        ) {
+                            composable("login") {
+                                LoginScreen(
+                                    onLoginSuccess = {
+                                        navController.navigate("mapa") {
+                                            popUpTo("login") { inclusive = true }
+                                        }
+                                    },
+                                    onNavigateToRegister = {
+                                        navController.navigate("register")
+                                    }
+                                )
+                            }
                         composable("register") {
                             RegisterScreen(
                                 onRegisterSuccess = {
@@ -107,16 +118,6 @@ class MainActivity : ComponentActivity() {
                                 onLogoutClick = {
                                     navController.navigate("login") {
                                         popUpTo(0) { inclusive = true }
-                                    }
-                                },
-                                onNavigateToConductorMode = { navController.navigate("conductor_graph") }
-                            )
-                        }
-                        composable("conductor_graph") {
-                            ConductorNavGraph(
-                                onExitConductorMode = {
-                                    navController.navigate("mapa") {
-                                        popUpTo("conductor_graph") { inclusive = true }
                                     }
                                 }
                             )
@@ -179,4 +180,5 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+}
 }

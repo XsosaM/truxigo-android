@@ -347,29 +347,7 @@ fun HomeScreen(
                     Spacer(modifier = Modifier.weight(1f))
                     Spacer(modifier = Modifier.height(16.dp))
 
-
-                    // 6. Modo Conductor Button (Section 6.1)
-                    Button(
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            onNavigateToConductorMode()
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                    ) {
-                        Icon(Icons.Default.DirectionsBus, contentDescription = null, tint = Color.White)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Modo conductor", fontWeight = FontWeight.Bold, color = Color.White)
-                    }
-
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-
-                    // 7. Cerrar sesión
+                    // Cerrar sesión
                     OutlinedButton(
                         onClick = { showLogoutDialog = true },
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
