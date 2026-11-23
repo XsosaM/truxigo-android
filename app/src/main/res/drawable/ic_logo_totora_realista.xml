@@ -1,0 +1,63 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Cielo nocturno / Base -->
+    <path
+        android:fillColor="#0F172A"
+        android:pathData="M0,0h108v108h-108z"/>
+
+    <!-- Ola del Pacífico en Huanchaco -->
+    <path
+        android:fillColor="#0D9488"
+        android:pathData="M10,88 C30,78 45,92 65,85 C80,80 95,86 100,82 L100,108 L10,108 Z"/>
+
+    <!-- Cuerpo y proa curva auténtica de Totora -->
+    <path
+        android:fillColor="#D97706"
+        android:strokeColor="#78350F"
+        android:strokeWidth="1"
+        android:pathData="M24,36 C27,44 34,60 44,70 C54,78 70,82 88,82 C92,82 96,80 98,78 C96,73 92,68 85,68 C70,68 56,62 46,50 C38,40 32,32 28,30 C25,28 23,30 24,36 Z"/>
+
+    <!-- Haz superior de junco (Hijos) -->
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M28,32 C32,42 39,56 49,64 C58,72 72,74 85,74 C90,74 94,72 95,68 C88,64 78,62 70,62 C57,62 45,54 36,42 C32,36 30,32 28,32 Z"/>
+
+    <!-- Puntas deshilachadas de la proa -->
+    <path
+        android:strokeColor="#92400E"
+        android:strokeWidth="1"
+        android:strokeLineCap="round"
+        android:pathData="M23,29 L21,25 M25,28 L23,24 M27,30 L28,26"/>
+
+    <!-- Amarres de soga auténticos (huangos) -->
+    <path
+        android:strokeColor="#451A03"
+        android:strokeWidth="1.5"
+        android:strokeLineCap="round"
+        android:pathData="M27,38 C29,39 31,37 33,35 M32,47 C34,48 37,45 39,43 M37,55 C40,56 44,53 47,50 M44,64 C48,65 52,62 55,59 M54,71 C58,72 63,68 66,65 M66,77 C71,78 76,74 79,70 M79,80 C83,81 87,77 89,74"/>
+
+    <!-- Remo tradicional de caña (Quiña) -->
+    <path
+        android:strokeColor="#FEF08A"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:pathData="M40,82 L76,40"/>
+    <path
+        android:fillColor="#EAB308"
+        android:strokeColor="#A16207"
+        android:strokeWidth="0.8"
+        android:pathData="M37,86 C35,84 38,82 41,80 L38,87 Z M74,42 L79,36 C80,35 82,36 81,38 L76,44 Z"/>
+
+    <!-- Pin GPS / Ruta inteligente -->
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M82,24 C79,24 76,27 76,30 C76,35 82,42 82,42 C82,42 88,35 88,30 C88,27 85,24 82,24 Z"/>
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M82,31 A2,2 0 1,1 82,30.9 Z"/>
+
+</vector>

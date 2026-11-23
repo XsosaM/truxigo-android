@@ -1,0 +1,42 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Satellite / GPS Beacon Pulse -->
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M54,23 A2,2 0 1,1 54,22.9 Z" />
+    <path
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="1.5"
+        android:strokeLineCap="round"
+        android:pathData="M48,20 C52,17 56,17 60,20" />
+
+    <!-- 'T' Monogram Contour (Bus Front & Avenue) -->
+    <path
+        android:fillColor="#064E3B"
+        android:strokeColor="#2DD4BF"
+        android:strokeWidth="2.5"
+        android:strokeLineJoin="round"
+        android:pathData="M24,28 C24,26 26,24 29,24 L79,24 C82,24 84,26 84,28 L84,42 C84,45 81,47 78,47 L62,47 L62,84 C62,87 60,89 57,89 L51,89 C48,89 46,87 46,84 L46,47 L30,47 C27,47 24,45 24,42 Z" />
+
+    <!-- Windshield in upper T -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M30,30 L78,30 L78,40 L30,40 Z" />
+
+    <!-- Headlights -->
+    <path
+        android:fillColor="#FBBF24"
+        android:pathData="M32,44 A2.5,2.5 0 1,1 32,43.9 Z M76,44 A2.5,2.5 0 1,1 76,43.9 Z" />
+
+    <!-- Highway Dashed Lines on Vertical Leg of T -->
+    <path
+        android:strokeColor="#FBBF24"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:pathData="M54,51 L54,59 M54,64 L54,72 M54,77 L54,85" />
+
+</vector>

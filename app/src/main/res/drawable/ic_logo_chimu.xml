@@ -1,0 +1,54 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Stepped Chimu Crown (Chan Chan Fret) -->
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M42,26 L48,26 L48,21 L60,21 L60,26 L66,26 L66,31 L42,31 Z" />
+
+    <!-- Bus Outer Body -->
+    <path
+        android:fillColor="#064E3B"
+        android:strokeColor="#2DD4BF"
+        android:strokeWidth="2"
+        android:pathData="M30,32 C27,32 25,34 25,37 L25,74 C25,77 27,80 30,80 L78,80 C81,80 83,77 83,74 L83,37 C83,34 81,32 78,32 Z" />
+
+    <!-- Windshield -->
+    <path
+        android:fillColor="#2DD4BF"
+        android:pathData="M29,42 C29,40 31,38 33,38 L75,38 C77,38 79,40 79,42 L79,56 C79,58 77,60 75,60 L33,60 C31,60 29,58 29,56 Z" />
+
+    <!-- LED Headlights -->
+    <!-- Left Headlight -->
+    <path
+        android:fillColor="#FBBF24"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1"
+        android:pathData="M37,70 A4,4 0 1,1 37,69.9 Z" />
+
+    <!-- Right Headlight -->
+    <path
+        android:fillColor="#FBBF24"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1"
+        android:pathData="M71,70 A4,4 0 1,1 71,69.9 Z" />
+
+    <!-- Chimu Adobe Stepped Grill -->
+    <path
+        android:fillColor="#2DD4BF"
+        android:pathData="M44,66 L64,66 L64,68 L44,68 Z M47,70 L61,70 L61,72 L47,72 Z M50,74 L58,74 L58,76 L50,76 Z" />
+
+    <!-- Left & Right Mirrors -->
+    <path
+        android:fillColor="#2DD4BF"
+        android:pathData="M22,44 C21,44 20,45 20,46 L20,53 C20,54 21,55 22,55 Z M86,44 C87,44 88,45 88,46 L88,53 C88,54 87,55 86,55 Z" />
+
+    <!-- Wheels -->
+    <path
+        android:fillColor="#042F2E"
+        android:pathData="M32,80 L40,80 L40,83 L32,83 Z M68,80 L76,80 L76,83 L68,83 Z" />
+
+</vector>
