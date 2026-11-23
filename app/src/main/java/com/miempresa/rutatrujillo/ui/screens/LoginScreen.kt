@@ -2,6 +2,7 @@ package com.miempresa.rutatrujillo.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -15,13 +16,16 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.miempresa.rutatrujillo.R
 import com.miempresa.rutatrujillo.data.repository.AuthRepository
 import com.miempresa.rutatrujillo.feature.cuenta.ui.BotonGoogle
 import kotlinx.coroutines.launch
@@ -58,23 +62,17 @@ fun LoginScreen(
         ) {
             Spacer(modifier = Modifier.height(24.dp))
 
-            // App Icon Box
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                shape = RoundedCornerShape(24.dp),
-                modifier = Modifier.size(72.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.Default.DirectionsBus,
-                        contentDescription = "Logo",
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(40.dp)
-                    )
-                }
-            }
+            // Logo TruxiGo Hero
+            Image(
+                painter = painterResource(id = R.drawable.logo_truxigo),
+                contentDescription = "TruxiGo Logo",
+                modifier = Modifier
+                    .width(220.dp)
+                    .height(52.dp),
+                contentScale = ContentScale.Fit
+            )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(18.dp))
 
             Text(
                 text = "Bienvenido",
@@ -83,7 +81,7 @@ fun LoginScreen(
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = "RutaTrujillo • Encuentra tu línea en Trujillo",
+                text = "TruxiGo • Encuentra tu línea en Trujillo",
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

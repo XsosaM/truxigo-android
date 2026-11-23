@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -28,7 +29,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -229,6 +232,18 @@ fun HomeScreen(
                         .verticalScroll(rememberScrollState())
                         .padding(20.dp)
                 ) {
+                    // Logo TruxiGo en el Drawer
+                    Image(
+                        painter = painterResource(id = R.drawable.logo_truxigo),
+                        contentDescription = "TruxiGo",
+                        modifier = Modifier
+                            .width(160.dp)
+                            .height(38.dp),
+                        contentScale = ContentScale.Fit
+                    )
+
+                    Spacer(modifier = Modifier.height(18.dp))
+
                     // 1. Header (Avatar + User Info + Chevron)
                     Row(
                         modifier = Modifier
@@ -442,11 +457,11 @@ fun HomeScreen(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            Icons.Default.DirectionsBus,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(24.dp)
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_truxigo_bus),
+                            contentDescription = "TruxiGo",
+                            modifier = Modifier.size(28.dp),
+                            contentScale = ContentScale.Fit
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(
