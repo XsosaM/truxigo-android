@@ -281,7 +281,7 @@ fun HomeScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = userData["contact"] ?: "pasajero@rutatrujillo.pe",
+                                text = userData["contact"] ?: "pasajero@truxigo.pe",
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

@@ -35,8 +35,8 @@ fun ProfileSettingsScreen(
     val userData = remember { AuthRepository.getUserData(context) }
 
     var firstName by remember { mutableStateOf(userData["name"]?.ifBlank { "Pasajero" } ?: "Pasajero") }
-    var lastName by remember { mutableStateOf(userData["lastname"]?.ifBlank { "RutaTrujillo" } ?: "RutaTrujillo") }
-    var email by remember { mutableStateOf(userData["contact"]?.ifBlank { "pasajero@rutatrujillo.pe" } ?: "pasajero@rutatrujillo.pe") }
+    var lastName by remember { mutableStateOf(userData["lastname"]?.ifBlank { "TruxiGo" } ?: "TruxiGo") }
+    var email by remember { mutableStateOf(userData["contact"]?.ifBlank { "pasajero@truxigo.pe" } ?: "pasajero@truxigo.pe") }
     var city by remember { mutableStateOf(userData["city"]?.ifBlank { "Trujillo" } ?: "Trujillo") }
     var phone by remember { mutableStateOf(userData["contact"]?.ifBlank { "+51 987 654 321" } ?: "+51 987 654 321") }
 

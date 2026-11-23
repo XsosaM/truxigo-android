@@ -28,7 +28,7 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
-        manifestPlaceholders["appName"] = "RutaTrujillo"
+        manifestPlaceholders["appName"] = "TruxiGo"
     }
 
     flavorDimensions += "role"
@@ -36,13 +36,13 @@ android {
         create("pasajero") {
             dimension = "role"
             applicationIdSuffix = ".pasajero"
-            manifestPlaceholders["appName"] = "RutaTrujillo"
+            manifestPlaceholders["appName"] = "TruxiGo"
             buildConfigField("String", "APP_ROLE", "\"PASAJERO\"")
         }
         create("conductor") {
             dimension = "role"
             applicationIdSuffix = ".conductor"
-            manifestPlaceholders["appName"] = "Nuevo California Conductor"
+            manifestPlaceholders["appName"] = "TruxiGo Conductor"
             buildConfigField("String", "APP_ROLE", "\"CONDUCTOR\"")
         }
     }
