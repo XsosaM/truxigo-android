@@ -66,7 +66,6 @@ fun VueltaEnCursoScreen(
     var pasajerosEsperando by remember { mutableStateOf<List<PasajeroEsperandoDto>>(emptyList()) }
     var pasajeroSeleccionado by remember { mutableStateOf<PasajeroEsperandoDto?>(null) }
     var copilotoVozActivo by remember { mutableStateOf(true) }
-    var nivelOcupacionActual by remember { mutableStateOf("LIBRE") }
     var ultimoParaderoAnunciado by remember { mutableStateOf("") }
     var showIncidenciaSheet by remember { mutableStateOf(false) }
     var isEnding by remember { mutableStateOf(false) }
@@ -523,76 +522,22 @@ fun VueltaEnCursoScreen(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Selector Rápido de Aforo y Ocupación
-                Text("Aforo de la Unidad (1 Toque)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val niveles = listOf(
-                        Triple("LIBRE", "🟢 Asientos libres", Color(0xFF10B981)),
-                        Triple("DE_PIE", "🟡 De pie", Color(0xFFF59E0B)),
-                        Triple("LLENO", "🔴 Lleno", Color(0xFFEF4444))
-                    )
-                    niveles.forEach { (codigo, etiqueta, colorBorde) ->
-                        val seleccionado = nivelOcupacionActual == codigo
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (seleccionado) colorBorde.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant,
-                            border = BorderStroke(if (seleccionado) 2.dp else 1.dp, if (seleccionado) colorBorde else MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable {
-                                    nivelOcupacionActual = codigo
-                                    scope.launch {
-                                        try {
-                                            val unidadId = turnoActual?.unidad?.id ?: 3L
-                                            rutaRepository.actualizarOcupacionUnidad(unidadId, codigo)
-                                            snackbarHostState.showSnackbar("Aforo actualizado en Central: $etiqueta")
-                                        } catch (_: Exception) {}
-                                    }
-                                }
-                        ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp)) {
-                                Text(etiqueta, fontSize = 11.sp, fontWeight = if (seleccionado) FontWeight.ExtraBold else FontWeight.Medium)
-                            }
-                        }
-                    }
-                }
-
-                // Velocímetro digital y Copiloto por voz
+                // Copiloto por voz (Asistente manos libres)
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val velActual = ultimaPosicion?.let { if (it.latitude != 0.0) 38f else 0f } ?: 0f
-                    val excesoVelocidad = velActual > 50f
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Surface(
-                            shape = CircleShape,
-                            color = if (excesoVelocidad) Color(0xFFEF4444) else MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.size(30.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Default.Speed, contentDescription = null, tint = if (excesoVelocidad) Color.White else MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(16.dp))
-                            }
-                        }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            "${velActual.toInt()} km/h",
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 12.sp,
-                            color = if (excesoVelocidad) Color(0xFFEF4444) else MaterialTheme.colorScheme.onSurface
-                        )
-                        if (excesoVelocidad) {
-                            Text(" ⚠️ Máx 50 km/h", fontSize = 10.sp, color = Color(0xFFEF4444), fontWeight = FontWeight.Bold)
-                        }
-                    }
-
+                    Text(
+                        "Asistente auditivo en ruta",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     FilterChip(
                         selected = copilotoVozActivo,
                         onClick = { copilotoVozActivo = !copilotoVozActivo },
-                        label = { Text(if (copilotoVozActivo) "🔊 Copiloto ON" else "🔇 Copiloto OFF", fontSize = 10.sp) },
-                        leadingIcon = { Icon(Icons.Default.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(13.dp)) }
+                        label = { Text(if (copilotoVozActivo) "🔊 Copiloto ON" else "🔇 Copiloto OFF", fontSize = 11.sp) },
+                        leadingIcon = { Icon(Icons.Default.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(14.dp)) }
                     )
                 }
 

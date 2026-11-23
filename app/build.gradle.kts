@@ -28,6 +28,23 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
+        manifestPlaceholders["appName"] = "RutaTrujillo"
+    }
+
+    flavorDimensions += "role"
+    productFlavors {
+        create("pasajero") {
+            dimension = "role"
+            applicationIdSuffix = ".pasajero"
+            manifestPlaceholders["appName"] = "RutaTrujillo"
+            buildConfigField("String", "APP_ROLE", "\"PASAJERO\"")
+        }
+        create("conductor") {
+            dimension = "role"
+            applicationIdSuffix = ".conductor"
+            manifestPlaceholders["appName"] = "Nuevo California Conductor"
+            buildConfigField("String", "APP_ROLE", "\"CONDUCTOR\"")
+        }
     }
 
     buildTypes {
