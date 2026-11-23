@@ -237,8 +237,8 @@ fun HomeScreen(
                         painter = painterResource(id = R.drawable.logo_truxigo),
                         contentDescription = "TruxiGo",
                         modifier = Modifier
-                            .width(160.dp)
-                            .height(38.dp),
+                            .width(170.dp)
+                            .height(37.dp),
                         contentScale = ContentScale.Fit
                     )
 

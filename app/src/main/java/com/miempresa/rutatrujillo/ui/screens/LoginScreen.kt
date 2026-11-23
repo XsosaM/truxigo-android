@@ -62,13 +62,13 @@ fun LoginScreen(
         ) {
             Spacer(modifier = Modifier.height(24.dp))
 
-            // Logo TruxiGo Hero
+            // Logo TruxiGo Hero HD
             Image(
                 painter = painterResource(id = R.drawable.logo_truxigo),
                 contentDescription = "TruxiGo Logo",
                 modifier = Modifier
                     .width(220.dp)
-                    .height(52.dp),
+                    .height(48.dp),
                 contentScale = ContentScale.Fit
             )
 

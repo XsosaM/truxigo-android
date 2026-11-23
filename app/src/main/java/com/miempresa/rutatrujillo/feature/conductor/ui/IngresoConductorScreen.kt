@@ -75,7 +75,7 @@ fun IngresoConductorScreen(
                 contentDescription = "TruxiGo Conductor",
                 modifier = Modifier
                     .width(200.dp)
-                    .height(48.dp),
+                    .height(44.dp),
                 contentScale = ContentScale.Fit
             )
 

@@ -92,8 +92,8 @@ fun RegisterScreen(
                 painter = painterResource(id = R.drawable.logo_truxigo),
                 contentDescription = "TruxiGo",
                 modifier = Modifier
-                    .width(170.dp)
-                    .height(40.dp),
+                    .width(190.dp)
+                    .height(42.dp),
                 contentScale = ContentScale.Fit
             )
 
