@@ -73,7 +73,7 @@ object InnovacionHelper {
             }
         } catch (_: Exception) {}
 
-        val mensaje = "Atención Nuevo California: Línea $letra, unidad $placa, llega en $eta minutos hacia $paradero, con $ocupTxt."
+        val mensaje = "Atención TruxiGo: Línea $letra, unidad $placa, llega en $eta minutos hacia $paradero, con $ocupTxt."
         if (ttsReady) {
             tts?.speak(mensaje, TextToSpeech.QUEUE_FLUSH, null, "alerta_bus_id")
         } else if (forzar) {
@@ -159,22 +159,28 @@ object InnovacionHelper {
      * Envía un link web público que cualquier familiar abre sin instalar la app.
      */
     fun compartirViajeSeguro(context: Context, unidad: UnidadPosicionDto?, pasajeroNombre: String) {
-        val placa = unidad?.placa ?: "T4A-812"
-        val letra = unidad?.letra ?: "A"
-        val conductor = unidad?.conductorNombre ?: "Carlos Enrique Vásquez León"
-        val paradero = unidad?.proximoParadero ?: "Óvalo Mansiche"
-        val eta = unidad?.etaMin ?: 3
-        val webUrl = "${RutaTrujilloApi.getWebBaseUrl()}/viaje-seguro/$placa/?pasajero=${URLEncoder.encode(pasajeroNombre, "UTF-8")}"
+        if (unidad == null) {
+            android.widget.Toast.makeText(
+                context,
+                "Espera a que haya un bus transmitiendo en vivo para compartir tu viaje.",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+        val placa = unidad.placa ?: "En ruta"
+        val letra = unidad.letra
+        val paradero = unidad.proximoParadero ?: "En recorrido"
+        val eta = unidad.etaMin ?: 2
+        val webUrl = "${RutaTrujilloApi.getWebBaseUrl()}/viaje-seguro/${URLEncoder.encode(placa, "UTF-8")}/"
 
-        val texto = "🛡️ *Viaje Seguro · Nuevo California*\n" +
-                "Hola, soy *$pasajeroNombre*. Estoy viajando en la *Línea $letra (Unidad $placa)*.\n" +
-                "👨‍✈️ Conductor: $conductor\n" +
+        val texto = "🛡️ *Viaje Seguro · TruxiGo*\n" +
+                "Estoy viajando en la *Línea $letra (Unidad $placa)*.\n" +
                 "📍 Próximo paradero: $paradero (~$eta min)\n" +
-                "Sigue mi ubicación GPS en vivo aquí (sin instalar app):\n$webUrl"
+                "Sigue la ubicación GPS en vivo aquí (sin instalar app):\n$webUrl"
 
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "Sigue mi viaje en vivo - Nuevo California")
+            putExtra(Intent.EXTRA_SUBJECT, "Sigue mi viaje en vivo - TruxiGo")
             putExtra(Intent.EXTRA_TEXT, texto)
         }
         context.startActivity(Intent.createChooser(sendIntent, "Compartir Viaje Seguro por..."))
@@ -184,17 +190,25 @@ object InnovacionHelper {
      * 4. BOT DE CONSULTA RÁPIDA POR WHATSAPP (100% GRATUITO VÍA WA.ME)
      */
     fun consultarBotWhatsApp(context: Context, lat: Double, lng: Double, unidad: UnidadPosicionDto?) {
-        val placa = unidad?.placa ?: "T4A-812"
-        val letra = unidad?.letra ?: "A"
-        val eta = unidad?.etaMin ?: 3
-        val paradero = unidad?.proximoParadero ?: "Óvalo Mansiche"
+        if (unidad == null) {
+            android.widget.Toast.makeText(
+                context,
+                "No hay buses transmitiendo en esta ruta en este momento.",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+        val placa = unidad.placa ?: "En ruta"
+        val letra = unidad.letra
+        val eta = unidad.etaMin ?: 2
+        val paradero = unidad.proximoParadero ?: "En recorrido"
         val ocup = when (unidad?.ocupacion?.uppercase()) {
             "LLENO" -> "🔴 Micro lleno"
             "DE_PIE" -> "🟡 Pasajeros de pie"
             else -> "🟢 Asientos libres"
         }
 
-        val msg = "🤖 *Consulta Bot RutaTrujillo · Nuevo California*\n" +
+        val msg = "🤖 *Consulta Bot TruxiGo*\n" +
                 "📍 Mi ubicación GPS: ${"%.5f".format(lat)}, ${"%.5f".format(lng)}\n" +
                 "🚌 Unidad más cercana detectada: *Línea $letra (Placa $placa)*\n" +
                 "⏱️ Tiempo estimado: *~$eta min* ($paradero)\n" +

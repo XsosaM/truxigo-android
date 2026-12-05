@@ -23,7 +23,7 @@ fun NoResultsScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFFF8FAFC))
+            .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .padding(24.dp),
         contentAlignment = Alignment.Center

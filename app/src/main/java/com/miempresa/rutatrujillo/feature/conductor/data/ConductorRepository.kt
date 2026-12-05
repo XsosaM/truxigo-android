@@ -4,8 +4,11 @@ import android.content.Context
 import com.miempresa.rutatrujillo.data.api.RutaTrujilloApi
 import com.miempresa.rutatrujillo.feature.cuenta.data.AuthResponse
 import com.miempresa.rutatrujillo.feature.cuenta.data.SesionStore
+import retrofit2.HttpException
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
+
+class ConductorSessionExpiredException : Exception("Tu sesión de conductor ha expirado. Inicia sesión nuevamente.")
 
 class ConductorRepository(context: Context) {
     private val sesionStore = SesionStore(context.applicationContext)
@@ -19,27 +22,20 @@ class ConductorRepository(context: Context) {
             .create(ConductorApi::class.java)
     }
 
-    suspend fun loginConductor(dni: String, pass: String): AuthResponse {
-        return api.loginConductor(LoginConductorRequest(dni = dni, password = pass))
+    suspend fun loginConductor(usuario: String, pass: String): AuthResponse {
+        val clean = usuario.trim()
+        val soloDni = if (clean.matches(Regex("^[0-9]{8}$"))) clean else null
+        return api.loginConductor(LoginConductorRequest(usuario = clean, dni = soloDni, password = pass))
     }
 
     suspend fun getTurnosHoy(): List<TurnoConductorDto> {
         return try {
             api.getTurnosHoy()
-        } catch (e: Exception) {
-            listOf(
-                TurnoConductorDto(
-                    turnoId = 1,
-                    fecha = "2026-11-08",
-                    horaSalidaProgramada = "07:00",
-                    horaLlegadaEstimada = "07:55",
-                    horaSalidaReal = null,
-                    estado = "PROGRAMADO",
-                    unidad = UnidadDto(1, "T1A-001", "01", "2027-06-01", "2027-06-01"),
-                    ruta = RutaConductorDto(1, 1, "A", "IDA", "#16845b", 2.00),
-                    puedeIniciar = true
-                )
-            )
+        } catch (e: HttpException) {
+            if (e.code() == 401 || e.code() == 403) {
+                throw ConductorSessionExpiredException()
+            }
+            throw e
         }
     }
 

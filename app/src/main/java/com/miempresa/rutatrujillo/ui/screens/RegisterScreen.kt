@@ -1,6 +1,6 @@
 package com.miempresa.rutatrujillo.ui.screens
 
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -15,18 +15,17 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.miempresa.rutatrujillo.R
 import com.miempresa.rutatrujillo.data.repository.AuthRepository
+import com.miempresa.rutatrujillo.ui.theme.TruxiGradientBrush
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -48,7 +47,6 @@ fun RegisterScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    // Validations
     val isContactValid = contactInfo.length >= 8 || contactInfo.contains("@")
     val isPasswordValid = password.length >= 8
     val isConfirmValid = confirmPassword == password && password.isNotEmpty()
@@ -65,60 +63,62 @@ fun RegisterScreen(
                 .statusBarsPadding()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(20.dp),
+                .padding(horizontal = 28.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(
-                    onClick = onBack,
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier
-                        .background(MaterialTheme.colorScheme.surface, CircleShape)
                         .size(40.dp)
+                        .clickable { onBack() }
                 ) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Atrás",
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Atrás",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
-            Image(
-                painter = painterResource(id = R.drawable.logo_truxigo),
+            Icon(
+                imageVector = Icons.Default.DirectionsBus,
                 contentDescription = "TruxiGo",
-                modifier = Modifier
-                    .width(190.dp)
-                    .height(42.dp),
-                contentScale = ContentScale.Fit
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(46.dp)
             )
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             Text(
-                text = "Crea tu cuenta",
-                fontSize = 24.sp,
+                text = "TruxiGo",
+                fontSize = 28.sp,
                 fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-0.6).sp,
                 color = MaterialTheme.colorScheme.onSurface
             )
 
             Spacer(modifier = Modifier.height(4.dp))
 
             Text(
-                text = "Regístrate con tu celular o correo para viajar en Nuevo California.",
-                fontSize = 12.sp,
+                text = "Crea tu cuenta · Tránsito de Trujillo",
+                fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 24.dp)
+                textAlign = TextAlign.Center
             )
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(28.dp))
 
-            // Form Fields
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -126,15 +126,17 @@ fun RegisterScreen(
                 OutlinedTextField(
                     value = contactInfo,
                     onValueChange = { contactInfo = it.trim() },
-                    label = { Text("Teléfono o correo") },
-                    supportingText = { Text("Celular de 9 dígitos o correo válido") },
-                    leadingIcon = { Icon(Icons.Default.AlternateEmail, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                    placeholder = { Text("Correo o teléfono (9 dígitos)", color = MaterialTheme.colorScheme.onSurfaceVariant) },
                     singleLine = true,
                     enabled = !isLoading,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surface,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surface
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -142,22 +144,24 @@ fun RegisterScreen(
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it },
-                    label = { Text("Crear contraseña") },
-                    supportingText = { Text("Mínimo 8 caracteres (máx. 72 bytes)") },
-                    leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                    placeholder = { Text("Crear contraseña (mín. 8 caracteres)", color = MaterialTheme.colorScheme.onSurfaceVariant) },
                     singleLine = true,
                     enabled = !isLoading,
                     visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
                         val image = if (passwordVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff
                         IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                            Icon(image, contentDescription = "Ver contraseña")
+                            Icon(image, contentDescription = "Ver contraseña", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surface,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surface
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -165,31 +169,31 @@ fun RegisterScreen(
                 OutlinedTextField(
                     value = confirmPassword,
                     onValueChange = { confirmPassword = it },
-                    label = { Text("Confirmar contraseña") },
-                    supportingText = {
-                        if (confirmPassword.isNotEmpty() && !isConfirmValid) {
-                            Text("Las contraseñas no coinciden", color = MaterialTheme.colorScheme.error)
-                        }
-                    },
-                    leadingIcon = { Icon(Icons.Default.LockReset, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                    placeholder = { Text("Confirmar contraseña", color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                    supportingText = if (confirmPassword.isNotEmpty() && !isConfirmValid) {
+                        { Text("Las contraseñas no coinciden", color = MaterialTheme.colorScheme.error) }
+                    } else null,
                     singleLine = true,
                     enabled = !isLoading,
                     visualTransformation = if (confirmPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
                         val image = if (confirmPasswordVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff
                         IconButton(onClick = { confirmPasswordVisible = !confirmPasswordVisible }) {
-                            Icon(image, contentDescription = "Ver contraseña")
+                            Icon(image, contentDescription = "Ver contraseña", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surface,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surface
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                // Checkbox & Terms
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
@@ -204,7 +208,7 @@ fun RegisterScreen(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = "Acepto los Términos y Condiciones (v1) y la Política de Privacidad.",
+                        text = "Acepto los Términos y Condiciones y la Política de Privacidad.",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         lineHeight = 16.sp,
@@ -214,47 +218,46 @@ fun RegisterScreen(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
-                // Create account button
-                Button(
-                    onClick = {
-                        if (isFormValid) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(
+                            if (isFormValid) TruxiGradientBrush
+                            else androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                )
+                            )
+                        )
+                        .clickable(enabled = isFormValid && !isLoading) {
                             scope.launch {
                                 isLoading = true
                                 try {
                                     AuthRepository.registerPasajeroApi(context, contactInfo, password, termsAccepted)
                                     onRegisterSuccess()
                                 } catch (e: Exception) {
-                                    // Fallback a registro local si el backend no responde
                                     AuthRepository.registerUser(context, contactInfo, password)
                                     onRegisterSuccess()
                                 } finally {
                                     isLoading = false
                                 }
                             }
-                        }
-                    },
-                    enabled = isFormValid && !isLoading,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        disabledContainerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
-                    ),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp)
+                        },
+                    contentAlignment = Alignment.Center
                 ) {
                     if (isLoading) {
-                        CircularProgressIndicator(color = Color.White, modifier = Modifier.size(24.dp))
+                        CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp, modifier = Modifier.size(22.dp))
                     } else {
-                        Icon(Icons.Default.PersonAdd, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Crear mi cuenta",
+                            text = "Continuar",
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White
+                            color = if (isFormValid) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -294,23 +297,26 @@ fun RegisterScreen(
                         .padding(24.dp)
                         .verticalScroll(rememberScrollState())
                 ) {
-                    Text("Términos y condiciones de uso (v1)", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                    Text("Términos y condiciones de uso", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        "RutaTrujillo es una aplicación de información de transporte público para Trujillo, Perú. Al registrarte aceptas el tratamiento de tus datos para inicio de sesión y consulta de rutas. La versión de términos aceptada es v1.",
+                        "TruxiGo es la plataforma de movilidad y monitoreo de transporte público para Trujillo, Perú. Al registrarte aceptas el uso de tus credenciales para acceso y consulta de unidades en tiempo real.",
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         lineHeight = 18.sp
                     )
                     Spacer(modifier = Modifier.height(20.dp))
-                    Button(
-                        onClick = {
-                            termsAccepted = true
-                            showTermsSheet = false
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .clip(RoundedCornerShape(25.dp))
+                            .background(TruxiGradientBrush)
+                            .clickable {
+                                termsAccepted = true
+                                showTermsSheet = false
+                            },
+                        contentAlignment = Alignment.Center
                     ) {
                         Text("Aceptar y continuar", fontWeight = FontWeight.Bold, color = Color.White)
                     }

@@ -3,9 +3,11 @@ package com.miempresa.rutatrujillo.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -20,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.miempresa.rutatrujillo.data.model.AlertaRutaDto
 import com.miempresa.rutatrujillo.data.repository.RutaRepository
+import com.miempresa.rutatrujillo.feature.conductor.ui.ReportarIncidenciaSheet
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -36,22 +39,31 @@ data class AlertItem(
 private fun AlertaRutaDto.toAlertItem(): AlertItem {
     val catLower = (categoria ?: "").lowercase()
     val tipoUpper = (tipo ?: "").uppercase()
-    val isDesvio = tipoUpper == "DESVIOS" || catLower in listOf("roadblock", "accident", "delay")
+    val tituloLower = (titulo ?: "").lowercase()
+    val isDesvio = tipoUpper.contains("DESVIO") ||
+            catLower in listOf("route", "roadblock", "desvio") ||
+            tituloLower.contains("desvío") ||
+            tituloLower.contains("desvio")
     val typeLabel = if (isDesvio) "Desvío" else "Tráfico"
 
     val sevColor = when ((severidad ?: "medium").lowercase()) {
-        "critical", "high" -> Color(0xFFB4473F)
+        "critical", "high" -> Color(0xFFEF4444)
         "low" -> Color(0xFF2E7A5C)
-        else -> Color(0xFF9A6312)
+        else -> Color(0xFFFB923C)
     }
 
-    val routeBadge = if (!letra.isNullOrBlank()) "Línea $letra (${sentido ?: "IDA"})" else "Ruta General"
+    val routeBadge = when {
+        !letra.isNullOrBlank() -> "Línea $letra (${sentido ?: "IDA"})"
+        rutaId == 2L || rutaId == 4L -> "Línea C"
+        rutaId == 1L || rutaId == 3L -> "Línea A"
+        else -> "Red Trujillo"
+    }
     val locText = if (!ubicacion.isNullOrBlank()) " • $ubicacion" else ""
 
     return AlertItem(
         id = id,
         title = titulo ?: "Incidencia en $routeBadge",
-        description = "${descripcion ?: "Alerta operativa en ruta"}$locText",
+        description = "${descripcion ?: "Aviso operativo en ruta"}$locText",
         type = typeLabel,
         timestamp = "En vivo • $routeBadge",
         severityColor = sevColor,
@@ -64,8 +76,10 @@ private fun AlertaRutaDto.toAlertItem(): AlertItem {
 fun AlertsScreen() {
     val repository = remember { RutaRepository() }
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
     var selectedCategory by remember { mutableStateOf("Todas") }
     var isRefreshing by remember { mutableStateOf(false) }
+    var showReportSheet by remember { mutableStateOf(false) }
 
     val alertsList = remember { mutableStateListOf<AlertItem>() }
 
@@ -75,29 +89,16 @@ fun AlertsScreen() {
             val remotas = repository.getAlertas()
             alertsList.clear()
             alertsList.addAll(remotas.map { it.toAlertItem() })
-        } catch (e: Exception) {
-            if (alertsList.isEmpty()) {
-                alertsList.add(
-                    AlertItem(
-                        1,
-                        "Sin conexión temporal con el servidor de alertas",
-                        "Verifica que transporte-api esté en ejecución para recibir incidencias en tiempo real desde Django y conductores.",
-                        "Tráfico",
-                        "Modo sin conexión",
-                        Color(0xFF9A6312)
-                    )
-                )
-            }
+        } catch (_: Exception) {
         } finally {
             isRefreshing = false
         }
     }
 
-    // Sincronización automática en tiempo real cada 6 segundos (Django <-> API <-> App)
     LaunchedEffect(Unit) {
         while (true) {
             cargarAlertas()
-            delay(6000L)
+            delay(5000L)
         }
     }
 
@@ -107,91 +108,174 @@ fun AlertsScreen() {
         alertsList.filter { it.type == selectedCategory }
     }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
     ) {
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            shadowElevation = 2.dp,
-            shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)
+        Column(
+            modifier = Modifier.fillMaxSize()
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 2.dp,
+                shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .statusBarsPadding()
+                        .padding(16.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Alertas e incidencias",
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Sincronizado en tiempo real con Central Django y Conductores",
-                            fontSize = 11.sp,
-                            color = Color(0xFF2E7A5C),
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                    IconButton(onClick = { scope.launch { cargarAlertas() } }) {
-                        if (isRefreshing) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(Icons.Default.Refresh, contentDescription = "Actualizar alertas")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
+                        ) {
+                            Text(
+                                text = "Alertas e incidencias",
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Estado operativo de las rutas en tiempo real",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.clickable { showReportSheet = true }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Default.AddAlert, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = "Reportar",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+
+                            IconButton(onClick = { scope.launch { cargarAlertas() } }) {
+                                if (isRefreshing) {
+                                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(Icons.Default.Refresh, contentDescription = "Actualizar alertas")
+                                }
+                            }
                         }
                     }
-                }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    AlertFilterChip("Todas (${alertsList.size})", selectedCategory == "Todas") { selectedCategory = "Todas" }
-                    AlertFilterChip("Desvíos", selectedCategory == "Desvío") { selectedCategory = "Desvío" }
-                    AlertFilterChip("Tráfico / Averías", selectedCategory == "Tráfico") { selectedCategory = "Tráfico" }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            if (filteredAlerts.isEmpty()) {
-                item {
-                    Column(
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 60.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                            .horizontalScroll(rememberScrollState())
                     ) {
-                        Icon(Icons.Default.CheckCircleOutline, contentDescription = null, tint = Color(0xFF2E7A5C), modifier = Modifier.size(56.dp))
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text("Operación sin incidencias activas", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp)
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text("Cualquier incidencia registrada en el panel Django o por un conductor aparecerá aquí automáticamente.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        AlertFilterChip("Todas (${alertsList.size})", selectedCategory == "Todas") { selectedCategory = "Todas" }
+                        AlertFilterChip("Desvíos (${alertsList.count { it.type == "Desvío" }})", selectedCategory == "Desvío") { selectedCategory = "Desvío" }
+                        AlertFilterChip("Tráfico / Averías (${alertsList.count { it.type == "Tráfico" }})", selectedCategory == "Tráfico") { selectedCategory = "Tráfico" }
                     }
                 }
-            } else {
-                items(filteredAlerts, key = { it.id }) { alert ->
-                    AlertCard(alert = alert)
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (filteredAlerts.isEmpty()) {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 56.dp, horizontal = 20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(Icons.Default.CheckCircleOutline, contentDescription = null, tint = Color(0xFF2E7A5C), modifier = Modifier.size(56.dp))
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                "Operación sin incidencias activas",
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontSize = 15.sp
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                "Todas las unidades circulan con normalidad. Si detectas tráfico intenso, obras o un desvío en tu ruta, puedes reportarlo para alertar a la comunidad.",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Button(
+                                onClick = { showReportSheet = true },
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Icon(Icons.Default.AddAlert, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Reportar incidencia en ruta", color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                } else {
+                    items(filteredAlerts, key = { it.id }) { alert ->
+                        AlertCard(alert = alert)
+                    }
+                }
+                item {
+                    Spacer(modifier = Modifier.height(24.dp))
                 }
             }
-            item {
-                Spacer(modifier = Modifier.height(24.dp))
-            }
         }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 16.dp)
+        )
+    }
+
+    if (showReportSheet) {
+        ReportarIncidenciaSheet(
+            onDismiss = { showReportSheet = false },
+            onReportar = { tipo, desc ->
+                showReportSheet = false
+                scope.launch {
+                    try {
+                        repository.reportarIncidenciaRuta(tipo = tipo, descripcion = desc)
+                        cargarAlertas()
+                        snackbarHostState.showSnackbar("Incidencia guardada y publicada en tiempo real")
+                    } catch (_: Exception) {
+                        snackbarHostState.showSnackbar("No se pudo publicar la incidencia. Verifica tu conexión.")
+                    }
+                }
+            }
+        )
     }
 }
 

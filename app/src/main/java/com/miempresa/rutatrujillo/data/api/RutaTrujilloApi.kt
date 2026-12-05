@@ -2,6 +2,7 @@ package com.miempresa.rutatrujillo.data.api
 
 import android.os.Build
 import com.miempresa.rutatrujillo.data.model.*
+import com.miempresa.rutatrujillo.feature.mapa.data.ColaborativoBusRequest
 import com.miempresa.rutatrujillo.feature.mapa.data.OcupacionRequest
 import com.miempresa.rutatrujillo.feature.mapa.data.ParaderoSeguridadDto
 import com.miempresa.rutatrujillo.feature.mapa.data.ParaderoSeguridadRequest
@@ -46,10 +47,25 @@ interface RutaTrujilloApi {
         @Query("tipo") tipo: String? = null
     ): List<AlertaRutaDto>
 
+    @POST("alertas/pasajero")
+    suspend fun reportarIncidenciaRuta(
+        @Body request: com.miempresa.rutatrujillo.feature.conductor.data.IncidenciaRequest
+    ): AlertaRutaDto
+
     @GET("unidades/posicion")
     suspend fun getPosicionesUnidades(
         @Query("rutaId") rutaId: Long? = null
     ): List<UnidadPosicionDto>
+
+    @POST("unidades/colaborativo")
+    suspend fun registrarBusColaborativo(
+        @Body request: ColaborativoBusRequest
+    ): UnidadPosicionDto
+
+    @DELETE("unidades/colaborativo/{sessionKey}")
+    suspend fun retirarBusColaborativo(
+        @Path("sessionKey") sessionKey: String
+    )
 
     @GET("unidades/pasajeros-esperando")
     suspend fun getPasajerosEsperando(
@@ -95,19 +111,11 @@ interface RutaTrujilloApi {
                     || Build.PRODUCT.contains("sdk_gphone"))
         }
 
-        // En emulador Android usa 10.0.2.2; en celular físico en la red Wi-Fi actual usa 192.168.42.117
-        var BASE_URL: String = if (isEmulator()) {
-            "http://10.0.2.2:8080/api/v1/"
-        } else {
-            "http://192.168.42.117:8080/api/v1/"
-        }
+        // Conectado a la API de Spring Boot desplegada en Render Cloud (funciona desde cualquier red Wi-Fi o datos móviles 4G/5G)
+        var BASE_URL: String = "https://transporte-california-api.onrender.com/api/v1/"
 
         fun getWebBaseUrl(): String {
-            return if (isEmulator()) {
-                "http://10.0.2.2:8000"
-            } else {
-                "http://192.168.42.117:8000"
-            }
+            return "https://gestion-transporte-california.onrender.com"
         }
 
         fun createOkHttpClient(tokenProvider: (() -> String?)? = null): OkHttpClient {
@@ -115,9 +123,9 @@ interface RutaTrujilloApi {
                 level = HttpLoggingInterceptor.Level.BASIC
             }
             return OkHttpClient.Builder()
-                .connectTimeout(8, TimeUnit.SECONDS)
-                .readTimeout(10, TimeUnit.SECONDS)
-                .writeTimeout(10, TimeUnit.SECONDS)
+                .connectTimeout(35, TimeUnit.SECONDS)
+                .readTimeout(35, TimeUnit.SECONDS)
+                .writeTimeout(35, TimeUnit.SECONDS)
                 .addInterceptor(logging)
                 .addInterceptor { chain ->
                     val builder = chain.request().newBuilder()

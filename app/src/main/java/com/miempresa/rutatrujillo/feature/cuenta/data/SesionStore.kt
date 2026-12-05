@@ -57,16 +57,21 @@ class SesionStore(context: Context) {
     }
 
     fun guardarSesionConductor(authResponse: AuthResponse) {
+        val nombreCompleto = "${authResponse.conductor?.nombres ?: ""} ${authResponse.conductor?.apellidos ?: ""}".trim()
+            .ifBlank { authResponse.usuario.nombre }
         prefs.edit().apply {
             putString(KEY_CONDUCTOR_ACCESS, authResponse.accessToken)
             putString(KEY_CONDUCTOR_REFRESH, authResponse.refreshToken)
-            putString(KEY_CONDUCTOR_NOMBRE, "${authResponse.conductor?.nombres ?: ""} ${authResponse.conductor?.apellidos ?: ""}")
+            putString(KEY_CONDUCTOR_NOMBRE, nombreCompleto)
+            putString(KEY_CONDUCTOR_DNI, authResponse.usuario.email ?: "")
             apply()
         }
     }
 
     fun getConductorAccessToken(): String? = prefs.getString(KEY_CONDUCTOR_ACCESS, null)
     fun getConductorRefreshToken(): String? = prefs.getString(KEY_CONDUCTOR_REFRESH, null)
+    fun getConductorNombre(): String = prefs.getString(KEY_CONDUCTOR_NOMBRE, "") ?: ""
+    fun getConductorUsuario(): String = prefs.getString(KEY_CONDUCTOR_DNI, "") ?: ""
 
     fun tieneSesionConductor(): Boolean = !getConductorAccessToken().isNullOrEmpty()
 

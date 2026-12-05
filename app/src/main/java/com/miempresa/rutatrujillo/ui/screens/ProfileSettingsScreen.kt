@@ -207,7 +207,7 @@ fun ProfileSettingsScreen(
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = "Transporte oficial de Nuevo California • Viaja seguro y conectado",
+                    text = "TruxiGo • Movilidad inteligente en Trujillo",
                     fontSize = 10.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center

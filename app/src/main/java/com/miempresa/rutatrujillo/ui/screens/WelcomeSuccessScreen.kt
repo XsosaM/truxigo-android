@@ -29,13 +29,13 @@ fun WelcomeSuccessScreen(
 ) {
     val context = LocalContext.current
     val userData = remember { AuthRepository.getUserData(context) }
-    val contact = userData["contact"] ?: "+51 987 654 321"
-    val name = userData["name"] ?: "marc"
+    val contact = userData["contact"]?.ifBlank { "Usuario TruxiGo" } ?: "Usuario TruxiGo"
+    val name = userData["name"]?.ifBlank { "Pasajero" } ?: "Pasajero"
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFFF4F7F6))
+            .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .padding(20.dp),
         contentAlignment = Alignment.Center
@@ -140,7 +140,7 @@ fun WelcomeSuccessScreen(
                     Spacer(modifier = Modifier.height(4.dp))
 
                     Text(
-                        text = "Ya eres parte de la comunidad de Nuevo California. Tu viaje seguro y conectado empieza hoy.",
+                        text = "Ya eres parte de la comunidad de TruxiGo. Tu viaje seguro y conectado empieza hoy.",
                         fontSize = 12.sp,
                         color = Color.Gray,
                         textAlign = TextAlign.Center,
@@ -294,7 +294,7 @@ fun WelcomeSuccessScreen(
             Spacer(modifier = Modifier.height(8.dp))
 
             Text(
-                text = "Transporte oficial de Nuevo California • Viaja seguro y conectado",
+                text = "TruxiGo • Movilidad inteligente en Trujillo",
                 fontSize = 10.sp,
                 color = Color.Gray,
                     textAlign = TextAlign.Center

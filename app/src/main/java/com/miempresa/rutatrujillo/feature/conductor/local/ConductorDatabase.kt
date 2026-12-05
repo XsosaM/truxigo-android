@@ -91,6 +91,11 @@ class ConductorDatabase private constructor(context: Context) :
                 if (cursor.moveToFirst()) cursor.getInt(0) else 0
             }
         }
+
+        override suspend fun borrarPorTurno(turnoId: Int) = withContext(Dispatchers.IO) {
+            writableDatabase.delete("posiciones_pendientes", "turnoId = ?", arrayOf(turnoId.toString()))
+            Unit
+        }
     }
 
     fun posicionesDao(): PosicionesDao = daoImpl

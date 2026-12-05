@@ -18,4 +18,7 @@ interface PosicionesDao {
 
     @Query("SELECT COUNT(*) FROM posiciones_pendientes WHERE turnoId = :turnoId")
     suspend fun getCantidadPendientes(turnoId: Int): Int
+
+    @Query("DELETE FROM posiciones_pendientes WHERE turnoId = :turnoId")
+    suspend fun borrarPorTurno(turnoId: Int)
 }

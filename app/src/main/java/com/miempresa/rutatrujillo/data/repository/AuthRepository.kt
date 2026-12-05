@@ -15,7 +15,9 @@ object AuthRepository {
     private const val KEY_NAME = "name"
     private const val KEY_LASTNAME = "lastname"
     private const val KEY_CITY = "city"
-    private const val KEY_THEME = "app_theme" // 0 = Sistema, 1 = Claro, 2 = Oscuro
+    private const val KEY_THEME = "app_theme_oled_v2" // 0 = Sistema, 1 = Claro, 2 = Oscuro (Predeterminado Concepto 2)
+
+    val themeModeFlow = kotlinx.coroutines.flow.MutableStateFlow<Int?>(null)
 
     private fun getPrefs(context: Context): SharedPreferences {
         return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -72,7 +74,7 @@ object AuthRepository {
         return response
     }
 
-    fun registerUser(context: Context, contact: String, pass: String, name: String = "Usuario", lastName: String = "Nuevo California", city: String = "Trujillo") {
+    fun registerUser(context: Context, contact: String, pass: String, name: String = "Usuario", lastName: String = "TruxiGo", city: String = "Trujillo") {
         val prefs = getPrefs(context)
         prefs.edit().apply {
             putBoolean(KEY_REGISTERED, true)
@@ -112,11 +114,17 @@ object AuthRepository {
     }
 
     fun getThemeMode(context: Context): Int {
-        return getPrefs(context).getInt(KEY_THEME, 0)
+        // Por defecto 2 = Oscuro (Concepto 2 OLED Carbon)
+        val saved = getPrefs(context).getInt(KEY_THEME, 2)
+        if (themeModeFlow.value == null) {
+            themeModeFlow.value = saved
+        }
+        return saved
     }
 
     fun setThemeMode(context: Context, mode: Int) {
         getPrefs(context).edit().putInt(KEY_THEME, mode).apply()
+        themeModeFlow.value = mode
     }
 
     fun getUserData(context: Context): Map<String, String> {
@@ -155,7 +163,7 @@ object AuthRepository {
         val name = data["name"].orEmpty().trim()
         val lastname = data["lastname"].orEmpty().trim()
         if (name.isNotEmpty() && name != "Usuario") {
-            return if (lastname.isNotEmpty() && lastname != "Nuevo California") "$name ${lastname.take(1)}." else name
+            return if (lastname.isNotEmpty() && lastname != "TruxiGo" && lastname != "Nuevo California") "$name ${lastname.take(1)}." else name
         }
         val key = getUniquePassengerKey(context)
         return "Pasajero #${key.takeLast(4).uppercase()}"
@@ -175,5 +183,71 @@ object AuthRepository {
 
     fun setVoiceAlertEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean("alerta_acustica_bolsillo", enabled).apply()
+    }
+
+    // --- GUARDADOS PERSISTENTES (SOLO RUTAS REALES DE NUEVO CALIFORNIA S.A. Y DESTINOS EN TRUJILLO) ---
+    private const val KEY_FAV_ROUTES = "fav_route_ids_nc_v2"
+    private const val KEY_FAV_DESTS = "fav_destinations_nc_v2"
+
+    data class SavedDestinationDto(
+        val title: String,
+        val category: String,
+        val address: String
+    )
+
+    fun getFavoriteRouteIds(context: Context): Set<Long> {
+        val prefs = getPrefs(context)
+        val raw = prefs.getString(KEY_FAV_ROUTES, null)
+        if (raw == null) {
+            val defaults = setOf(1L, 2L)
+            saveFavoriteRouteIds(context, defaults)
+            return defaults
+        }
+        if (raw.isBlank()) return emptySet()
+        return raw.split(",").mapNotNull { it.trim().toLongOrNull() }.toSet()
+    }
+
+    fun saveFavoriteRouteIds(context: Context, ids: Set<Long>) {
+        getPrefs(context).edit().putString(KEY_FAV_ROUTES, ids.joinToString(",")).apply()
+    }
+
+    fun isFavoriteRoute(context: Context, routeId: Long): Boolean {
+        return getFavoriteRouteIds(context).contains(routeId)
+    }
+
+    fun toggleFavoriteRouteId(context: Context, routeId: Long): Set<Long> {
+        val current = getFavoriteRouteIds(context).toMutableSet()
+        if (current.contains(routeId)) {
+            current.remove(routeId)
+        } else {
+            current.add(routeId)
+        }
+        saveFavoriteRouteIds(context, current)
+        return current
+    }
+
+    fun getFavoriteDestinations(context: Context): List<SavedDestinationDto> {
+        val prefs = getPrefs(context)
+        val raw = prefs.getString(KEY_FAV_DESTS, null)
+        if (raw == null) {
+            val defaults = listOf(
+                SavedDestinationDto("Casa", "Hogar", "Urb. California, Calle Las Dalias 120 · Ruta A"),
+                SavedDestinationDto("U.N.T.", "Estudio", "Ciudad Universitaria, Av. Juan Pablo II · Ruta A / C"),
+                SavedDestinationDto("Mall Plaza Trujillo", "Comercial", "Av. Mansiche 1750 · Ruta A / C"),
+                SavedDestinationDto("Centro Histórico", "Trabajo", "Jr. Pizarro / Plaza de Armas · Ruta A / C")
+            )
+            saveFavoriteDestinations(context, defaults)
+            return defaults
+        }
+        if (raw.isBlank()) return emptyList()
+        return raw.split(";;").mapNotNull { entry ->
+            val parts = entry.split("||")
+            if (parts.size >= 3) SavedDestinationDto(parts[0], parts[1], parts[2]) else null
+        }
+    }
+
+    fun saveFavoriteDestinations(context: Context, list: List<SavedDestinationDto>) {
+        val serialized = list.joinToString(";;") { "${it.title}||${it.category}||${it.address}" }
+        getPrefs(context).edit().putString(KEY_FAV_DESTS, serialized).apply()
     }
 }

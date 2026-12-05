@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.miempresa.rutatrujillo.feature.conductor.data.ConductorRepository
+import com.miempresa.rutatrujillo.feature.conductor.data.ConductorSessionExpiredException
 import com.miempresa.rutatrujillo.feature.conductor.data.TurnoConductorDto
 import com.miempresa.rutatrujillo.feature.conductor.service.TransmisionGpsService
 import com.miempresa.rutatrujillo.feature.cuenta.data.SesionStore
@@ -37,16 +38,27 @@ fun MisVueltasScreen(
     val sesionStore = remember { SesionStore(context) }
     var turnos by remember { mutableStateOf<List<TurnoConductorDto>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
     var startingTurnoId by remember { mutableStateOf<Int?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val conductorNombre = remember { sesionStore.getConductorNombre().ifBlank { "Transmisión GPS en tiempo real" } }
 
     val scope = rememberCoroutineScope()
 
     fun cargarTurnos() {
         scope.launch {
             isLoading = true
-            turnos = repository.getTurnosHoy()
-            isLoading = false
+            errorMsg = null
+            try {
+                turnos = repository.getTurnosHoy()
+            } catch (e: ConductorSessionExpiredException) {
+                onLogoutConductor()
+                return@launch
+            } catch (e: Exception) {
+                errorMsg = "No se pudo conectar con el servidor. Toca reintentar."
+            } finally {
+                isLoading = false
+            }
         }
     }
 
@@ -66,7 +78,7 @@ fun MisVueltasScreen(
                 title = {
                     Column {
                         Text("Mis vueltas de hoy", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        Text("Transmisión GPS en tiempo real", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(conductorNombre, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 },
                 actions = {
@@ -88,8 +100,35 @@ fun MisVueltasScreen(
         ) {
             if (isLoading) {
                 CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+            } else if (errorMsg != null) {
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CloudOff,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(44.dp)
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(errorMsg!!, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Button(onClick = { cargarTurnos() }) {
+                        Text("Reintentar")
+                    }
+                }
             } else if (turnos.isEmpty()) {
-                Text("No tienes vueltas asignadas hoy", modifier = Modifier.align(Alignment.Center))
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text("No tienes vueltas asignadas hoy")
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedButton(onClick = { cargarTurnos() }) {
+                        Text("Actualizar")
+                    }
+                }
             } else {
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -107,22 +146,32 @@ fun MisVueltasScreen(
                                             repository.iniciarVuelta(turno.turnoId)
                                         }
                                         sesionStore.guardarTurnoActivoConductor(turno.turnoId)
+                                        try {
+                                            val hasLocPerm = androidx.core.content.ContextCompat.checkSelfPermission(
+                                                context, android.Manifest.permission.ACCESS_FINE_LOCATION
+                                            ) == android.content.pm.PackageManager.PERMISSION_GRANTED ||
+                                            androidx.core.content.ContextCompat.checkSelfPermission(
+                                                context, android.Manifest.permission.ACCESS_COARSE_LOCATION
+                                            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+                                            if (hasLocPerm) {
+                                                val serviceIntent = Intent(context, TransmisionGpsService::class.java).apply {
+                                                    putExtra(TransmisionGpsService.EXTRA_TURNO_ID, turno.turnoId)
+                                                    putExtra(TransmisionGpsService.EXTRA_PLACA, turno.unidad?.placa ?: "")
+                                                }
+                                                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                                                    context.startForegroundService(serviceIntent)
+                                                } else {
+                                                    context.startService(serviceIntent)
+                                                }
+                                            }
+                                        } catch (_: Exception) {}
+                                        startingTurnoId = null
+                                        onIniciarVueltaClick(turno.turnoId)
                                     } catch (e: Exception) {
-                                        snackbarHostState.showSnackbar("Iniciando transmisión local de vuelta #${turno.turnoId}")
+                                        startingTurnoId = null
+                                        snackbarHostState.showSnackbar("No se pudo iniciar la vuelta. Verifica tu conexión o documentos vigentes.")
                                     }
-                                    try {
-                                        val serviceIntent = Intent(context, TransmisionGpsService::class.java).apply {
-                                            putExtra(TransmisionGpsService.EXTRA_TURNO_ID, turno.turnoId)
-                                            putExtra(TransmisionGpsService.EXTRA_PLACA, turno.unidad?.placa ?: "")
-                                        }
-                                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                                            context.startForegroundService(serviceIntent)
-                                        } else {
-                                            context.startService(serviceIntent)
-                                        }
-                                    } catch (e: Exception) {}
-                                    startingTurnoId = null
-                                    onIniciarVueltaClick(turno.turnoId)
                                 }
                             }
                         )
@@ -163,8 +212,8 @@ fun TurnoCard(
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     Column {
-                        Text("Línea ${turno.ruta?.letra ?: "A"} · ${turno.ruta?.sentido ?: "IDA"}", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        Text("Placa: ${turno.unidad?.placa ?: "T1A-001"} · Padrón ${turno.unidad?.numeroPadron ?: "01"}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Línea ${turno.ruta?.letra ?: "—"} · ${turno.ruta?.sentido ?: "IDA"}", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text("Placa: ${turno.unidad?.placa ?: "Sin asignar"} · Padrón ${turno.unidad?.numeroPadron ?: "—"}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
 
@@ -190,11 +239,11 @@ fun TurnoCard(
             ) {
                 Column {
                     Text("Salida programada", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(turno.horaSalidaProgramada ?: "06:00", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
+                    Text(turno.horaSalidaProgramada ?: "—", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Text("Llegada estimada", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(turno.horaLlegadaEstimada ?: "06:55", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Text(turno.horaLlegadaEstimada ?: "—", fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 }
             }
 

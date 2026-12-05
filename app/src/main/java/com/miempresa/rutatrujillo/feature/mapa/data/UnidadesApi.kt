@@ -28,6 +28,19 @@ data class OcupacionRequest(
     val ocupacion: String
 )
 
+data class ColaborativoBusRequest(
+    val sessionKey: String,
+    val rutaId: Long,
+    val letra: String,
+    val sentido: String = "IDA",
+    val color: String = "#A855F7",
+    val lat: Double,
+    val lng: Double,
+    val velocidadKmh: Float = 0f,
+    val rumboGrados: Int = 0,
+    val ocupacion: String = "LIBRE"
+)
+
 data class ParaderoSeguridadDto(
     val paraderoId: Long,
     val nombre: String,

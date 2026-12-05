@@ -1,7 +1,12 @@
 package com.miempresa.rutatrujillo.ui.screens
+
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -15,267 +20,332 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.android.gms.maps.model.CameraPosition
 import com.google.android.gms.maps.model.LatLng
+import com.google.android.gms.maps.model.MapStyleOptions
 import com.google.maps.android.compose.*
+import com.miempresa.rutatrujillo.R
 import com.miempresa.rutatrujillo.data.model.Paradero
+import com.miempresa.rutatrujillo.data.model.Ruta
+import com.miempresa.rutatrujillo.data.repository.AuthRepository
 import com.miempresa.rutatrujillo.data.repository.RutaRepository
 import com.miempresa.rutatrujillo.feature.mapa.data.UnidadPosicionDto
 import com.miempresa.rutatrujillo.feature.mapa.ui.BusMarker
+import com.miempresa.rutatrujillo.ui.components.LineBadge
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
 @Composable
 fun RouteDetailScreen(
     routeId: Long = 1L,
     onBack: () -> Unit = {},
     onStartNavigation: () -> Unit = {}
 ) {
+    val context = LocalContext.current
     val repository = remember { RutaRepository() }
     val trujilloLocation = LatLng(-8.1116, -79.0287)
     val cameraPositionState = rememberCameraPositionState {
-        position = CameraPosition.fromLatLngZoom(trujilloLocation, 14f)
+        position = CameraPosition.fromLatLngZoom(trujilloLocation, 14.3f)
     }
+    var rutaActual by remember { mutableStateOf<Ruta?>(null) }
     var polylinePoints by remember { mutableStateOf<List<LatLng>>(emptyList()) }
     var paraderos by remember { mutableStateOf<List<Paradero>>(emptyList()) }
     var unidadesEnVivo by remember { mutableStateOf<List<UnidadPosicionDto>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
-    var isExpanded by remember { mutableStateOf(false) }
+    var isFavorite by remember { mutableStateOf(AuthRepository.isFavoriteRoute(context, routeId)) }
     val scope = rememberCoroutineScope()
-    val sheetHeight by animateFloatAsState(
-        targetValue = if (isExpanded) 0.70f else 0.30f,
-        label = "sheetHeight"
-    )
+
+    val observedTheme by AuthRepository.themeModeFlow.collectAsState()
+    val isDarkMap = (observedTheme ?: AuthRepository.getThemeMode(context)) != 1
+
     LaunchedEffect(routeId) {
         scope.launch {
-            isLoading = true
             try {
+                rutaActual = repository.getRutas().firstOrNull { it.id == routeId }
                 val feature = repository.getRutaCoordenadas(routeId)
                 if (feature != null && feature.geometry.coordinates.isNotEmpty()) {
-                    polylinePoints = feature.geometry.coordinates.map { coord ->
+                    val pts = feature.geometry.coordinates.map { coord ->
                         LatLng(coord[1], coord[0])
+                    }
+                    polylinePoints = pts
+                    if (pts.isNotEmpty()) {
+                        cameraPositionState.position = CameraPosition.fromLatLngZoom(pts[pts.size / 2], 13.8f)
                     }
                 }
                 paraderos = repository.getParaderos(routeId)
-            } catch (e: Exception) {
-                polylinePoints = listOf(LatLng(-8.1118, -79.0301), LatLng(-8.1089, -79.0215))
-                paraderos = try { repository.getParaderos(null) } catch (_: Exception) { emptyList() }
-            } finally {
-                isLoading = false
+            } catch (_: Exception) {
+                polylinePoints = emptyList()
+                paraderos = emptyList()
             }
         }
     }
-    // Polling de buses en vivo cada 5 segundos
+
     LaunchedEffect(routeId) {
         while (true) {
             try {
-                val todas = repository.getPosicionesUnidades(null)
-                unidadesEnVivo = todas.filter { it.rutaId == routeId }.ifEmpty { todas }
+                val todas = repository.getPosicionesUnidades(routeId)
+                unidadesEnVivo = todas.filter { it.rutaId == routeId }
             } catch (_: Exception) {}
             delay(2500L)
         }
     }
+
+    val letra = rutaActual?.letra ?: if (routeId == 2L || routeId == 4L) "C" else "A"
+    val sentido = rutaActual?.sentido ?: if (routeId == 3L || routeId == 4L) "VUELTA" else "IDA"
+    val colorHex = rutaActual?.color ?: "#A855F7"
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFFF8FAFC))
-            .statusBarsPadding()
+            .background(MaterialTheme.colorScheme.background)
     ) {
+        val mapStyle = remember(isDarkMap) {
+            try {
+                MapStyleOptions.loadRawResourceStyle(
+                    context,
+                    if (isDarkMap) R.raw.map_dark else R.raw.map_light
+                )
+            } catch (_: Exception) {
+                null
+            }
+        }
+
         GoogleMap(
             modifier = Modifier.fillMaxSize(),
             cameraPositionState = cameraPositionState,
+            properties = MapProperties(mapStyleOptions = mapStyle),
             uiSettings = MapUiSettings(zoomControlsEnabled = false, compassEnabled = false)
         ) {
             if (polylinePoints.isNotEmpty()) {
                 Polyline(
                     points = polylinePoints,
-                    color = Color(0xFF1E3A8A),
-                    width = 8f
+                    color = Color(0xFFA855F7),
+                    width = 10f
                 )
             }
             paraderos.forEach { paradero ->
-                val lat = paradero.lat ?: -8.1118
-                val lng = paradero.lng ?: -79.0301
+                val lat = paradero.lat ?: return@forEach
+                val lng = paradero.lng ?: return@forEach
                 Marker(
                     state = MarkerState(position = LatLng(lat, lng)),
                     title = paradero.nombre,
-                    snippet = paradero.referencia ?: "Paradero"
+                    snippet = paradero.referencia ?: "Paradero oficial"
                 )
             }
             unidadesEnVivo.forEach { unidad ->
                 BusMarker(unidad = unidad)
             }
         }
-        Column(
+
+        // Top Floating Bar
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            shadowElevation = 6.dp,
             modifier = Modifier
-                .fillMaxSize()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .align(Alignment.TopCenter)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                     IconButton(
                         onClick = onBack,
                         modifier = Modifier
-                            .background(Color.White, CircleShape)
-                            .size(40.dp)
+                            .background(MaterialTheme.colorScheme.surfaceContainer, CircleShape)
+                            .size(36.dp)
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Atrás", tint = Color(0xFF0F172A))
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Atrás", tint = MaterialTheme.colorScheme.onSurface)
                     }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Surface(
-                        color = Color(0xFF1E3A8A),
-                        shape = CircleShape,
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.DirectionsBus, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
+                    LineBadge(code = letra, type = "MICRO", colorHex = colorHex, size = 36.dp)
+                    Spacer(modifier = Modifier.width(10.dp))
                     Column {
                         Text(
-                            text = "Detalle de línea",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF0F172A)
+                            text = "Línea $letra · $sentido",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "${unidadesEnVivo.size} unidad(es) transmitiendo GPS en vivo",
+                            text = "${unidadesEnVivo.size} unidad(es) en vivo · Nuevo California S.A.",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF065F46)
+                            color = if (unidadesEnVivo.isNotEmpty()) Color(0xFFFB923C) else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
+
+                IconButton(
+                    onClick = {
+                        val updated = AuthRepository.toggleFavoriteRouteId(context, routeId)
+                        isFavorite = updated.contains(routeId)
+                    }
+                ) {
+                    Icon(
+                        imageVector = if (isFavorite) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                        contentDescription = "Guardar ruta",
+                        tint = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
+
+        // Bottom Sheet Deslizable con el dedo (0 hueco inferior)
+        val densityDetail = LocalDensity.current
+        val peekDetailPx = with(densityDetail) { 82.dp.toPx() }
+        var detailSheetHeightPx by remember { mutableIntStateOf(0) }
+        var isDetailSheetCollapsed by remember { mutableStateOf(false) }
+        var detailDragDeltaPx by remember { mutableFloatStateOf(0f) }
+        var isDraggingDetailSheet by remember { mutableStateOf(false) }
+
+        val maxDetailCollapsePx = (detailSheetHeightPx - peekDetailPx).coerceAtLeast(0f)
+        val baseDetailOffsetPx = if (isDetailSheetCollapsed) maxDetailCollapsePx else 0f
+        val liveDetailOffsetPx = (baseDetailOffsetPx + detailDragDeltaPx).coerceIn(0f, maxDetailCollapsePx.coerceAtLeast(1f))
+        val animatedDetailOffsetPx by animateFloatAsState(
+            targetValue = if (isDraggingDetailSheet) liveDetailOffsetPx else baseDetailOffsetPx,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            ),
+            label = "routeDetailBottomSheetOffset"
+        )
+
         Card(
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
+            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             elevation = CardDefaults.cardElevation(defaultElevation = 12.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
-                .fillMaxHeight(sheetHeight)
-                .navigationBarsPadding()
+                .offset { IntOffset(0, animatedDetailOffsetPx.roundToInt()) }
+                .onSizeChanged { size ->
+                    if (size.height > 0) detailSheetHeightPx = size.height
+                }
+                .pointerInput(maxDetailCollapsePx) {
+                    detectVerticalDragGestures(
+                        onDragStart = {
+                            isDraggingDetailSheet = true
+                            detailDragDeltaPx = 0f
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+                            detailDragDeltaPx += dragAmount
+                        },
+                        onDragEnd = {
+                            val threshold = (maxDetailCollapsePx * 0.2f).coerceAtLeast(36f)
+                            isDetailSheetCollapsed = when {
+                                !isDetailSheetCollapsed && detailDragDeltaPx > threshold -> true
+                                isDetailSheetCollapsed && detailDragDeltaPx < -threshold -> false
+                                else -> (baseDetailOffsetPx + detailDragDeltaPx) > (maxDetailCollapsePx * 0.5f)
+                            }
+                            detailDragDeltaPx = 0f
+                            isDraggingDetailSheet = false
+                        },
+                        onDragCancel = {
+                            detailDragDeltaPx = 0f
+                            isDraggingDetailSheet = false
+                        }
+                    )
+                }
         ) {
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 14.dp)
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { isExpanded = !isExpanded }
-                        .padding(vertical = 4.dp),
+                        .padding(bottom = 10.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(
-                            modifier = Modifier
-                                .width(36.dp)
-                                .height(4.dp)
-                                .background(Color.LightGray, RoundedCornerShape(2.dp))
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Icon(
-                            imageVector = if (isExpanded) Icons.Default.ExpandMore else Icons.Default.ExpandLess,
-                            contentDescription = "Expandir/Minimizar",
-                            tint = Color.Gray,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                    Box(
+                        modifier = Modifier
+                            .width(38.dp)
+                            .height(4.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(2.dp))
+                    )
                 }
-                Spacer(modifier = Modifier.height(4.dp))
+
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { isExpanded = !isExpanded },
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Surface(
-                            color = Color(0xFF1E3A8A),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text("ID $routeId", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                Text("RUTA", color = Color.White, fontSize = 8.sp)
-                            }
-                        }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                "Trayecto Oficial - Ruta #$routeId",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp,
-                                color = Color(0xFF0F172A)
-                            )
-                            Text(
-                                "Paraderos: ${paraderos.size} • Unidades GPS: ${unidadesEnVivo.size}",
-                                fontSize = 11.sp,
-                                color = Color.Gray
-                            )
-                        }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${rutaActual?.origen ?: "Paradero Inicial"} → ${rutaActual?.destino ?: "Destino Final"}",
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 15.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "${paraderos.size} paraderos oficiales • Tarifa S/ ${"%.2f".format(rutaActual?.tarifa ?: 2.50)}",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
-                Spacer(modifier = Modifier.height(8.dp))
-                if (isExpanded) {
-                    HorizontalDivider(color = Color(0xFFF1F5F9), thickness = 1.dp)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text("Paraderos de la ruta", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFF0F172A))
-                    Spacer(modifier = Modifier.height(6.dp))
+
+                if (paraderos.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(10.dp))
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .heightIn(max = 175.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         items(paraderos) { paradero ->
                             Surface(
-                                color = Color(0xFFF8FAFC),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(10.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Default.LocationOn, contentDescription = null, tint = Color(0xFF1E3A8A), modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Default.LocationOn, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(17.dp))
                                     Spacer(modifier = Modifier.width(10.dp))
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(paradero.nombre, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF0F172A))
-                                        Text(paradero.referencia ?: "Sin referencia", fontSize = 11.sp, color = Color.Gray)
+                                        Text(paradero.nombre, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
+                                        if (!paradero.referencia.isNullOrBlank()) {
+                                            Text(paradero.referencia, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
                                     }
                                 }
                             }
                         }
-                        item {
-                            Spacer(modifier = Modifier.height(12.dp))
-                        }
                     }
-                } else {
-                    Spacer(modifier = Modifier.weight(1f))
                 }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
                 Button(
                     onClick = onStartNavigation,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF065F46)),
-                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .height(50.dp)
                 ) {
                     Icon(Icons.Default.Navigation, contentDescription = null, tint = Color.White)
                     Spacer(modifier = Modifier.width(8.dp))

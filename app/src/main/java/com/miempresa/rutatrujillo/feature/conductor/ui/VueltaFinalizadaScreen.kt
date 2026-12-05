@@ -57,17 +57,21 @@ fun VueltaFinalizadaScreen(
                 Column(modifier = Modifier.padding(20.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Salida real", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-                        Text(resumen?.horaSalidaReal ?: "06:03", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(resumen?.horaSalidaReal ?: "—", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Llegada real", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-                        Text(resumen?.horaLlegadaReal ?: "07:01", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(resumen?.horaLlegadaReal ?: "—", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Duración total", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-                        Text("${resumen?.duracionMin ?: 58} min", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(
+                            if (resumen?.duracionMin != null) "${resumen.duracionMin} min" else "—",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
                     }
                 }
             }

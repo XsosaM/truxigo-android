@@ -1,7 +1,8 @@
 package com.miempresa.rutatrujillo.feature.conductor.data
 
 data class LoginConductorRequest(
-    val dni: String,
+    val usuario: String,
+    val dni: String? = null,
     val password: String
 )
 

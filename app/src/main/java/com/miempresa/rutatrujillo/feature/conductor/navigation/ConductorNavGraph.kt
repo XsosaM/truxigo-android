@@ -43,6 +43,15 @@ fun ConductorNavGraph(
                     navController.navigate("vuelta_en_curso/$turnoId")
                 },
                 onLogoutConductor = {
+                    val stopIntent = android.content.Intent(
+                        context,
+                        com.miempresa.rutatrujillo.feature.conductor.service.TransmisionGpsService::class.java
+                    ).apply {
+                        action = com.miempresa.rutatrujillo.feature.conductor.service.TransmisionGpsService.ACCION_DETENER
+                    }
+                    try { context.startService(stopIntent) } catch (_: Exception) {}
+                    try { context.stopService(android.content.Intent(context, com.miempresa.rutatrujillo.feature.conductor.service.TransmisionGpsService::class.java)) } catch (_: Exception) {}
+                    sesionStore.borrarTurnoActivoConductor()
                     sesionStore.borrarSesionConductor()
                     navController.navigate("ingreso_conductor") {
                         popUpTo("mis_vueltas") { inclusive = true }

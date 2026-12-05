@@ -2,6 +2,7 @@ package com.miempresa.rutatrujillo.data.repository
 
 import com.miempresa.rutatrujillo.data.api.RutaTrujilloApi
 import com.miempresa.rutatrujillo.data.model.*
+import com.miempresa.rutatrujillo.feature.mapa.data.ColaborativoBusRequest
 import com.miempresa.rutatrujillo.feature.mapa.data.OcupacionRequest
 import com.miempresa.rutatrujillo.feature.mapa.data.ParaderoSeguridadDto
 import com.miempresa.rutatrujillo.feature.mapa.data.ParaderoSeguridadRequest
@@ -26,18 +27,21 @@ class RutaRepository(private val api: RutaTrujilloApi = RutaTrujilloApi.create()
     private val _favoriteLines = MutableStateFlow<List<Ruta>>(emptyList())
     val favoriteLines: StateFlow<List<Ruta>> = _favoriteLines.asStateFlow()
 
-    private val _favoriteDestinations = MutableStateFlow<List<String>>(listOf("Mall Plaza Trujillo", "Plaza de Armas", "Universidad Nacional de Trujillo (UNT)"))
+    private val _favoriteDestinations = MutableStateFlow<List<String>>(emptyList())
     val favoriteDestinations: StateFlow<List<String>> = _favoriteDestinations.asStateFlow()
 
-    private val _recentSearches = MutableStateFlow<List<String>>(listOf("Óvalo Papal > Balneario Huanchaco", "Av. América Sur > Terrapuerto Trujillo"))
+    private val _recentSearches = MutableStateFlow<List<String>>(emptyList())
     val recentSearches: StateFlow<List<String>> = _recentSearches.asStateFlow()
 
     suspend fun getRutas(page: Int = 0, size: Int = 20, empresaId: Long? = null, lineaId: Long? = null, forceRefresh: Boolean = false): List<Ruta> {
-        if (!forceRefresh && cachedRutas != null && cachedRutas!!.isNotEmpty()) {
+        val sinFiltros = page == 0 && size == 20 && empresaId == null && lineaId == null
+        if (!forceRefresh && sinFiltros && cachedRutas != null && cachedRutas!!.isNotEmpty()) {
             return cachedRutas!!
         }
         val response = api.getRutas(page = page, size = size, empresaId = empresaId, lineaId = lineaId)
-        cachedRutas = response.content
+        if (sinFiltros) {
+            cachedRutas = response.content
+        }
         return response.content
     }
 
@@ -72,8 +76,28 @@ class RutaRepository(private val api: RutaTrujilloApi = RutaTrujilloApi.create()
         return api.getAlertas(rutaId = rutaId, tipo = tipo)
     }
 
+    suspend fun reportarIncidenciaRuta(tipo: String, descripcion: String, turnoId: Int = 1): AlertaRutaDto {
+        return api.reportarIncidenciaRuta(
+            com.miempresa.rutatrujillo.feature.conductor.data.IncidenciaRequest(
+                turnoId = turnoId,
+                tipo = tipo,
+                descripcion = descripcion.ifBlank { null },
+                lat = -8.1116,
+                lng = -79.0287
+            )
+        )
+    }
+
     suspend fun getPosicionesUnidades(rutaId: Long? = null): List<UnidadPosicionDto> {
         return api.getPosicionesUnidades(rutaId = rutaId)
+    }
+
+    suspend fun registrarBusColaborativo(request: ColaborativoBusRequest): UnidadPosicionDto {
+        return api.registrarBusColaborativo(request)
+    }
+
+    suspend fun retirarBusColaborativo(sessionKey: String) {
+        api.retirarBusColaborativo(sessionKey)
     }
 
     suspend fun getPasajerosEsperando(rutaId: Long? = null): List<PasajeroEsperandoDto> {
@@ -101,13 +125,7 @@ class RutaRepository(private val api: RutaTrujilloApi = RutaTrujilloApi.create()
             cachedParaderosSeguros = res
             res
         } catch (_: Exception) {
-            listOf(
-                ParaderoSeguridadDto(1L, "Óvalo Mansiche", -8.1018, -79.0378, true, true, true, 4.8, 34, "ALTO", "Paradero iluminado LED y Serenazgo"),
-                ParaderoSeguridadDto(2L, "Av. España - Centro Histórico", -8.1095, -79.0265, true, true, true, 4.6, 28, "ALTO", "Zona comercial iluminada"),
-                ParaderoSeguridadDto(3L, "U.N.T. Puerta Principal", -8.1146, -79.0385, true, true, true, 4.7, 41, "ALTO", "Vigilancia universitaria e iluminación"),
-                ParaderoSeguridadDto(4L, "Óvalo Papal", -8.1225, -79.0398, true, false, true, 4.3, 19, "MEDIO", "Comercios abiertos y buena luz"),
-                ParaderoSeguridadDto(5L, "Óvalo Larco", -8.1245, -79.0315, true, true, true, 4.9, 52, "ALTO", "Paradero seguro con patrullaje")
-            )
+            emptyList()
         }
     }
 

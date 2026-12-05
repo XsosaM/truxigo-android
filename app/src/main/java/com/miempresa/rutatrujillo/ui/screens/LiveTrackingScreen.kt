@@ -5,9 +5,13 @@ import android.content.pm.PackageManager
 import android.os.Looper
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -24,10 +28,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import androidx.core.content.ContextCompat
 import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
@@ -51,6 +60,7 @@ import com.miempresa.rutatrujillo.feature.mapa.data.UnidadPosicionDto
 import com.miempresa.rutatrujillo.feature.mapa.ui.BusMarker
 import com.miempresa.rutatrujillo.feature.mapa.ui.InnovacionHelper
 import com.miempresa.rutatrujillo.feature.mapa.ui.PasajeroEsperandoMarker
+import com.miempresa.rutatrujillo.feature.mapa.ui.calcularPosicionPasajeroSinSolape
 import com.miempresa.rutatrujillo.ui.components.LineBadge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -58,7 +68,10 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LiveTrackingScreen(onFinish: () -> Unit) {
+fun LiveTrackingScreen(
+    initialRouteId: Long = 1L,
+    onFinish: () -> Unit
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val repository = remember { RutaRepository() }
@@ -93,15 +106,17 @@ fun LiveTrackingScreen(onFinish: () -> Unit) {
 
     val snackbarHostState = remember { SnackbarHostState() }
 
-    val unidadActiva = remember(unidadesEnVivo, selectedUnidadId) {
-        unidadesEnVivo.firstOrNull { it.unidadId == selectedUnidadId } ?: unidadesEnVivo.firstOrNull()
+    val unidadActiva = remember(unidadesEnVivo, selectedUnidadId, initialRouteId) {
+        unidadesEnVivo.firstOrNull { it.unidadId == selectedUnidadId }
+            ?: unidadesEnVivo.firstOrNull { it.rutaId == initialRouteId }
+            ?: unidadesEnVivo.firstOrNull()
     }
 
     LaunchedEffect(unidadActiva?.ocupacion) {
         unidadActiva?.ocupacion?.let { ocupacionSeleccionada = it.uppercase() }
     }
 
-    val rutaIdActiva = unidadActiva?.rutaId ?: 1L
+    val rutaIdActiva = initialRouteId
     LaunchedEffect(rutaIdActiva) {
         InnovacionHelper.inicializarVoz(context)
         try {
@@ -167,7 +182,7 @@ fun LiveTrackingScreen(onFinish: () -> Unit) {
     DisposableEffect(uniquePassengerKey) {
         onDispose {
             InnovacionHelper.cancelarNotificacionPantallaBloqueo(context)
-            scope.launch(Dispatchers.IO) {
+            kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
                 try {
                     repository.retirarPasajeroEsperando(uniquePassengerKey)
                 } catch (_: Exception) {}
@@ -175,38 +190,42 @@ fun LiveTrackingScreen(onFinish: () -> Unit) {
         }
     }
 
-    // Polling adaptativo (Modo Normal: 2s / Modo Ahorro de Datos: 6s) + Notificación en Pantalla de Bloqueo + Alerta Acústica
-    LaunchedEffect(rutaIdActiva, esperandoEnRuta, miUbicacionEspera, modoAhorroDatos, alertaVozBolsillo) {
+    val latestWaitPos by rememberUpdatedState(miUbicacionEspera)
+
+    // Polling adaptativo (Modo Normal: 2s / Modo Ahorro de Datos: 6s) sin reiniciarse por cada cambio de GPS
+    LaunchedEffect(rutaIdActiva, esperandoEnRuta, modoAhorroDatos, alertaVozBolsillo) {
+        val letraRuta = if (rutaIdActiva == 2L || rutaIdActiva == 4L) "C" else "A"
         while (true) {
             try {
-                val waitPos = miUbicacionEspera
+                val waitPos = latestWaitPos
                 if (esperandoEnRuta && waitPos != null) {
                     repository.registrarPasajeroEsperando(
                         PasajeroEsperandoRequest(
                             pasajeroKey = uniquePassengerKey,
-                            nombre = nombrePasajero,
+                            nombre = "Pasajero esperando",
                             rutaId = rutaIdActiva,
-                            letra = unidadActiva?.letra ?: "A",
+                            letra = unidadActiva?.letra ?: letraRuta,
                             lat = waitPos.latitude,
                             lng = waitPos.longitude,
                             cantidadPersonas = 1,
-                            paraderoCercano = unidadActiva?.proximoParadero ?: "En ruta · Nuevo California"
+                            paraderoCercano = ""
                         )
                     )
                 }
-                val posiciones = repository.getPosicionesUnidades(null)
+                val posiciones = repository.getPosicionesUnidades(rutaIdActiva)
                 unidadesEnVivo = posiciones
-                pasajerosEnRuta = repository.getPasajerosEsperando(rutaIdActiva)
                 val activa = posiciones.firstOrNull { it.unidadId == selectedUnidadId } ?: posiciones.firstOrNull()
 
-                // Actualizar Notificación en Pantalla de Bloqueo (Live Activity Android)
-                InnovacionHelper.actualizarNotificacionPantallaBloqueo(context, activa, modoAhorroDatos)
-
-                // Alerta Acústica en Bolsillo (Modo Antirrobo) cuando el micro está cerca (<= 3 min)
-                val etaActual = activa?.etaMin ?: 2
-                if (alertaVozBolsillo && etaActual <= 3 && ultimoEtaAnunciado != etaActual) {
-                    ultimoEtaAnunciado = etaActual
-                    InnovacionHelper.anunciarProximidadBus(context, activa)
+                // Actualizar Notificación en Pantalla de Bloqueo solo si hay una unidad real activa
+                if (activa != null) {
+                    InnovacionHelper.actualizarNotificacionPantallaBloqueo(context, activa, modoAhorroDatos)
+                    val etaActual = activa.etaMin
+                    if (alertaVozBolsillo && etaActual != null && etaActual <= 3 && ultimoEtaAnunciado != etaActual) {
+                        ultimoEtaAnunciado = etaActual
+                        InnovacionHelper.anunciarProximidadBus(context, activa)
+                    }
+                } else {
+                    InnovacionHelper.cancelarNotificacionPantallaBloqueo(context)
                 }
 
                 if (activa != null && followBus) {
@@ -220,22 +239,29 @@ fun LiveTrackingScreen(onFinish: () -> Unit) {
         }
     }
 
+    val observedTheme by AuthRepository.themeModeFlow.collectAsState()
+    val isDarkMap = (observedTheme ?: AuthRepository.getThemeMode(context)) != 1
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
     ) {
-        val mapStyle = remember {
+        val mapStyle = remember(isDarkMap) {
             try {
-                MapStyleOptions.loadRawResourceStyle(context, R.raw.map_light)
+                MapStyleOptions.loadRawResourceStyle(
+                    context,
+                    if (isDarkMap) R.raw.map_dark else R.raw.map_light
+                )
             } catch (e: Exception) {
                 null
             }
         }
+        val mapTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 88.dp
         GoogleMap(
             modifier = Modifier.fillMaxSize(),
             cameraPositionState = cameraPositionState,
+            contentPadding = PaddingValues(top = mapTopPadding, bottom = 200.dp),
             properties = MapProperties(
                 mapType = mapType,
                 isBuildingEnabled = !modoAhorroDatos,
@@ -280,8 +306,28 @@ fun LiveTrackingScreen(onFinish: () -> Unit) {
                 )
             }
 
-            pasajerosEnRuta.forEach { pasajero ->
-                PasajeroEsperandoMarker(pasajero = pasajero)
+            // Privacidad y rendimiento: mostrar únicamente el propio punto de espera del pasajero (nunca a otros usuarios)
+            val miPunto = miUbicacionEspera
+            if (esperandoEnRuta && miPunto != null) {
+                key(uniquePassengerKey) {
+                    PasajeroEsperandoMarker(
+                        pasajero = PasajeroEsperandoDto(
+                            id = 0L,
+                            pasajeroKey = uniquePassengerKey,
+                            nombre = "Tu punto de espera",
+                            rutaId = rutaIdActiva,
+                            letra = unidadActiva?.letra ?: "A",
+                            sentido = unidadActiva?.sentido ?: "IDA",
+                            lat = miPunto.latitude,
+                            lng = miPunto.longitude,
+                            cantidadPersonas = 1,
+                            paraderoNombre = "Visible para el conductor de tu ruta",
+                            tiempoEspera = "Esperando bus",
+                            enVivoApp = true
+                        ),
+                        titleOverride = "Tu punto de espera"
+                    )
+                }
             }
 
             unidadesEnVivo.forEach { unidad ->
@@ -298,6 +344,7 @@ fun LiveTrackingScreen(onFinish: () -> Unit) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .statusBarsPadding()
                 .padding(12.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
@@ -387,7 +434,10 @@ fun LiveTrackingScreen(onFinish: () -> Unit) {
                 // Alerta Acústica en Bolsillo (Modo Antirrobo)
                 Card(
                     shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFFDFF0E7)),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isDarkMap) Color(0xFF13241F) else Color(0xFFDFF0E7)
+                    ),
+                    border = BorderStroke(1.dp, if (isDarkMap) Color(0xFF1F4D3D) else Color(0xFFA7F3D0)),
                     elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -407,15 +457,19 @@ fun LiveTrackingScreen(onFinish: () -> Unit) {
                         Spacer(modifier = Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Próx.: ${unidadActiva?.proximoParadero ?: "Óvalo Mansiche"} (~${unidadActiva?.etaMin ?: 2} min)",
+                                text = if (unidadActiva != null) {
+                                    "Próx.: ${unidadActiva.proximoParadero ?: "En ruta"} (~${unidadActiva.etaMin ?: 1} min)"
+                                } else {
+                                    "Sin unidades transmitiendo GPS en esta ruta"
+                                },
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFF2E7A5C)
+                                color = if (isDarkMap) Color(0xFF6EE7B7) else Color(0xFF166534)
                             )
                             Text(
                                 text = if (alertaVozBolsillo) "🔊 Alerta por Voz en Bolsillo ACTIVA (Antirrobo)" else "🔇 Toca el parlante para activar aviso por voz",
                                 fontSize = 11.sp,
-                                color = Color(0xFF166534),
+                                color = if (isDarkMap) Color(0xFFA7F3D0) else Color(0xFF166534),
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
@@ -438,7 +492,7 @@ fun LiveTrackingScreen(onFinish: () -> Unit) {
                             Icon(
                                 if (alertaVozBolsillo) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
                                 contentDescription = "Alerta por voz",
-                                tint = Color(0xFF2E7A5C)
+                                tint = if (isDarkMap) Color(0xFF6EE7B7) else Color(0xFF2E7A5C)
                             )
                         }
                     }
@@ -494,7 +548,26 @@ fun LiveTrackingScreen(onFinish: () -> Unit) {
                 .padding(top = 145.dp)
         )
 
-        // Panel Inferior Adaptable a Cualquier Pantalla de Celular
+        // Panel Inferior Deslizable con el dedo (Swipe Down / Up)
+        val densityLive = LocalDensity.current
+        val peekLivePx = with(densityLive) { 78.dp.toPx() }
+        var liveSheetHeightPx by remember { mutableIntStateOf(0) }
+        var isLiveSheetCollapsed by remember { mutableStateOf(false) }
+        var liveDragDeltaPx by remember { mutableFloatStateOf(0f) }
+        var isDraggingLiveSheet by remember { mutableStateOf(false) }
+
+        val maxLiveCollapsePx = (liveSheetHeightPx - peekLivePx).coerceAtLeast(0f)
+        val baseLiveOffsetPx = if (isLiveSheetCollapsed) maxLiveCollapsePx else 0f
+        val currentLiveOffsetPx = (baseLiveOffsetPx + liveDragDeltaPx).coerceIn(0f, maxLiveCollapsePx.coerceAtLeast(1f))
+        val animatedLiveOffsetPx by animateFloatAsState(
+            targetValue = if (isDraggingLiveSheet) currentLiveOffsetPx else baseLiveOffsetPx,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            ),
+            label = "liveTrackingBottomSheetOffset"
+        )
+
         Card(
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -502,14 +575,43 @@ fun LiveTrackingScreen(onFinish: () -> Unit) {
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
+                .offset { IntOffset(0, animatedLiveOffsetPx.roundToInt()) }
+                .onSizeChanged { size ->
+                    if (size.height > 0) liveSheetHeightPx = size.height
+                }
+                .pointerInput(maxLiveCollapsePx) {
+                    detectVerticalDragGestures(
+                        onDragStart = {
+                            isDraggingLiveSheet = true
+                            liveDragDeltaPx = 0f
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+                            liveDragDeltaPx += dragAmount
+                        },
+                        onDragEnd = {
+                            val threshold = (maxLiveCollapsePx * 0.2f).coerceAtLeast(36f)
+                            isLiveSheetCollapsed = when {
+                                !isLiveSheetCollapsed && liveDragDeltaPx > threshold -> true
+                                isLiveSheetCollapsed && liveDragDeltaPx < -threshold -> false
+                                else -> (baseLiveOffsetPx + liveDragDeltaPx) > (maxLiveCollapsePx * 0.5f)
+                            }
+                            liveDragDeltaPx = 0f
+                            isDraggingLiveSheet = false
+                        },
+                        onDragCancel = {
+                            liveDragDeltaPx = 0f
+                            isDraggingLiveSheet = false
+                        }
+                    )
+                }
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 310.dp)
+                    .heightIn(max = 320.dp)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp)
             ) {
                 Box(
                     modifier = Modifier.fillMaxWidth(),
@@ -540,38 +642,48 @@ fun LiveTrackingScreen(onFinish: () -> Unit) {
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
-                                "Unidad ${unidadActiva?.placa ?: "T4A-812"} (Padrón ${unidadActiva?.numeroPadron ?: "01"})",
+                                text = if (unidadActiva != null) {
+                                    "Unidad ${unidadActiva.placa ?: "En ruta"} (Padrón ${unidadActiva.numeroPadron ?: "-"})"
+                                } else {
+                                    "Ninguna unidad activa en este momento"
+                                },
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 14.sp,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                "Conductor: ${unidadActiva?.conductorNombre ?: "Carlos Enrique Vásquez León"}",
+                                text = if (unidadActiva != null) {
+                                    "Conductor: ${unidadActiva.conductorNombre ?: "En servicio"}"
+                                } else {
+                                    "Esperando que un conductor inicie turno"
+                                },
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
 
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                    if (unidadActiva != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(12.dp)
                         ) {
-                            Text(
-                                "${unidadActiva?.etaMin ?: 2} min",
-                                fontWeight = FontWeight.ExtraBold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                fontSize = 14.sp
-                            )
-                            Text(
-                                "${unidadActiva?.velocidadKmh?.toInt() ?: 28} km/h",
-                                fontSize = 10.sp,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    "${unidadActiva.etaMin ?: 1} min",
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    fontSize = 14.sp
+                                )
+                                Text(
+                                    "${unidadActiva.velocidadKmh?.toInt() ?: 0} km/h",
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
                         }
                     }
                 }
@@ -597,9 +709,9 @@ fun LiveTrackingScreen(onFinish: () -> Unit) {
                     ).forEach { (codigo, etiqueta, bgColor) ->
                         val activo = ocupacionSeleccionada == codigo
                         Surface(
-                            color = if (activo) bgColor else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            color = if (activo) bgColor else MaterialTheme.colorScheme.surfaceContainer,
                             shape = RoundedCornerShape(10.dp),
-                            border = if (activo) BorderStroke(1.5.dp, Color(0xFF16845B)) else null,
+                            border = BorderStroke(1.dp, if (activo) Color(0xFF16845B) else MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier
                                 .weight(1f)
                                 .clickable {
@@ -615,14 +727,14 @@ fun LiveTrackingScreen(onFinish: () -> Unit) {
                                 }
                         ) {
                             Box(
-                                modifier = Modifier.padding(vertical = 6.dp),
+                                modifier = Modifier.padding(vertical = 7.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     etiqueta,
                                     fontSize = 11.sp,
-                                    fontWeight = if (activo) FontWeight.ExtraBold else FontWeight.Medium,
-                                    color = Color(0xFF0F172A)
+                                    fontWeight = if (activo) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                    color = if (activo) Color(0xFF0F172A) else MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         }
@@ -769,12 +881,17 @@ fun LiveTrackingScreen(onFinish: () -> Unit) {
             confirmButton = {
                 Button(
                     onClick = {
-                        val stopName = unidadActiva?.proximoParadero ?: "Óvalo Mansiche"
+                        val stopName = unidadActiva?.proximoParadero ?: paraderos.firstOrNull()?.nombre ?: "Óvalo Mansiche"
+                        val matchedStopId = paraderosSeguros.firstOrNull {
+                            it.nombre.equals(stopName, ignoreCase = true)
+                        }?.paraderoId ?: paraderos.firstOrNull {
+                            it.nombre.equals(stopName, ignoreCase = true)
+                        }?.id ?: 1L
                         scope.launch {
                             try {
                                 repository.calificarParaderoSeguro(
                                     ParaderoSeguridadRequest(
-                                        paraderoId = 1L,
+                                        paraderoId = matchedStopId,
                                         nombre = stopName,
                                         iluminado = true,
                                         serenazgo = true,

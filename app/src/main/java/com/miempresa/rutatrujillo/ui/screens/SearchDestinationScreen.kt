@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -14,18 +15,26 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.miempresa.rutatrujillo.data.model.Paradero
+import com.miempresa.rutatrujillo.data.model.PuntoGeo
+import com.miempresa.rutatrujillo.data.model.Ruta
+import com.miempresa.rutatrujillo.data.model.RutaSugerida
+import com.miempresa.rutatrujillo.data.repository.AuthRepository
+import com.miempresa.rutatrujillo.data.repository.RutaRepository
+import com.miempresa.rutatrujillo.ui.components.LineBadge
+import kotlinx.coroutines.launch
 
 @Composable
 fun SearchDestinationScreen(
@@ -33,33 +42,106 @@ fun SearchDestinationScreen(
     onDestinationSelected: (String) -> Unit = {},
     onBack: () -> Unit = {},
     onRouteSelected: () -> Unit = {},
+    onSelectRouteDetail: (Long) -> Unit = {},
     onNavigateToFavorites: () -> Unit = {}
 ) {
-    var originText by remember { mutableStateOf("Mi ubicación (Trujillo)") }
-    var destinationText by remember { mutableStateOf("Mall Plaza Trujillo") }
+    val context = LocalContext.current
+    val repository = remember { RutaRepository() }
+    val scope = rememberCoroutineScope()
 
-    val frequentDestinations = listOf(
-        FrequentDestination("Mall Plaza Trujillo", "Comercial", "Av. Mansiche 1750 • Directo", "4.2 km", "~14 min", Icons.Default.ShoppingBag),
-        FrequentDestination("Universidad Nacional de Trujillo", "Campus", "Av. Juan Pablo II • Ciudad Universitaria", "2.8 km", "~9 min", Icons.Default.School),
-        FrequentDestination("Plaza de Armas de Trujillo", "Centro", "Centro Histórico • Pizarro & Almagro", "1.5 km", "~5 min", Icons.Default.LocationCity),
-        FrequentDestination("Real Plaza Trujillo", "Comercial", "Av. César Vallejo • Sur de la ciudad", "3.1 km", "~11 min", Icons.Default.Store),
-        FrequentDestination("Hospital Regional Docente", "Salud", "Av. Mansiche • Atención 24h", "5.0 km", "~18 min", Icons.Default.LocalHospital)
-    )
+    var originText by remember { mutableStateOf("Paradero Nuevo California") }
+    var destinationText by remember { mutableStateOf("") }
+    var originLat by remember { mutableDoubleStateOf(-8.0905) }
+    var originLng by remember { mutableDoubleStateOf(-79.0215) }
+    var destLat by remember { mutableDoubleStateOf(-8.1340) }
+    var destLng by remember { mutableDoubleStateOf(-79.0470) }
 
-    val recentSearches = remember {
-        mutableStateListOf(
-            RecentSearchItem("Óvalo Papal → Balneario Huanchaco", "Línea Salaverry • Reciente"),
-            RecentSearchItem("Av. América Sur → Terrapuerto Trujillo", "Línea A • Reciente")
-        )
+    var paraderosReales by remember { mutableStateOf<List<Paradero>>(emptyList()) }
+    var rutasReales by remember { mutableStateOf<List<Ruta>>(emptyList()) }
+    var paraderosPorRuta by remember { mutableStateOf<Map<Long, List<Paradero>>>(emptyMap()) }
+    var rutasSugeridasPostgis by remember { mutableStateOf<List<RutaSugerida>>(emptyList()) }
+    var isSearchingApi by remember { mutableStateOf(false) }
+
+    val savedDestinations = remember { AuthRepository.getFavoriteDestinations(context) }
+
+    LaunchedEffect(Unit) {
+        try {
+            val rutas = repository.getRutas()
+            rutasReales = rutas
+            val todosParaderos = repository.getParaderos(null)
+            paraderosReales = todosParaderos
+            val map = mutableMapOf<Long, List<Paradero>>()
+            rutas.forEach { r ->
+                try {
+                    map[r.id] = repository.getParaderos(r.id)
+                } catch (_: Exception) {}
+            }
+            paraderosPorRuta = map
+        } catch (_: Exception) {}
     }
 
-    val isSearchEnabled = destinationText.isNotBlank()
+    fun consultarPostgisRecomendacion(oLat: Double, oLng: Double, dLat: Double, dLng: Double) {
+        scope.launch {
+            isSearchingApi = true
+            try {
+                rutasSugeridasPostgis = repository.buscarRutas(
+                    origen = PuntoGeo(oLat, oLng),
+                    destino = PuntoGeo(dLat, dLng)
+                )
+            } catch (_: Exception) {
+                rutasSugeridasPostgis = emptyList()
+            } finally {
+                isSearchingApi = false
+            }
+        }
+    }
+
+    // Filtra en vivo los paraderos reales de Nuevo California S.A. según lo que escribe el usuario
+    val filteredParaderos = remember(paraderosReales, destinationText) {
+        val q = destinationText.trim()
+        if (q.isEmpty()) {
+            paraderosReales
+        } else {
+            paraderosReales.filter { p ->
+                p.nombre.contains(q, ignoreCase = true) ||
+                        (p.referencia ?: "").contains(q, ignoreCase = true)
+            }
+        }
+    }
+
+    // Rutas de Nuevo California que pasan por el destino buscado o seleccionado
+    val matchingRoutes = remember(rutasReales, paraderosPorRuta, destinationText, originText) {
+        val qDest = destinationText.trim()
+        val qOrig = originText.trim()
+        if (qDest.isEmpty()) {
+            rutasReales
+        } else {
+            rutasReales.filter { r ->
+                val stops = paraderosPorRuta[r.id].orEmpty()
+                val matchesStop = stops.any { s ->
+                    s.nombre.contains(qDest, ignoreCase = true) ||
+                            (s.referencia ?: "").contains(qDest, ignoreCase = true)
+                }
+                val matchesHeader = (r.destino ?: "").contains(qDest, ignoreCase = true) ||
+                        (r.origen ?: "").contains(qDest, ignoreCase = true) ||
+                        r.letra.equals(qDest, ignoreCase = true) ||
+                        "línea ${r.letra}".contains(qDest, ignoreCase = true)
+                matchesStop || matchesHeader
+            }.sortedByDescending { r ->
+                val stops = paraderosPorRuta[r.id].orEmpty()
+                val origIdx = stops.indexOfFirst { it.nombre.contains(qOrig, ignoreCase = true) }
+                val destIdx = stops.indexOfFirst { it.nombre.contains(qDest, ignoreCase = true) }
+                if (origIdx >= 0 && destIdx > origIdx) 2 else if (destIdx >= 0) 1 else 0
+            }
+        }
+    }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
-                shadowElevation = 8.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier
                     .fillMaxWidth()
                     .imePadding()
@@ -67,25 +149,37 @@ fun SearchDestinationScreen(
                 Box(modifier = Modifier.padding(16.dp)) {
                     Button(
                         onClick = {
-                            if (isSearchEnabled) {
+                            val bestRouteId = matchingRoutes.firstOrNull()?.id
+                                ?: rutasSugeridasPostgis.firstOrNull()?.rutaId
+                            if (bestRouteId != null && destinationText.isNotBlank()) {
+                                onSelectRouteDetail(bestRouteId)
+                            } else {
                                 onRouteSelected()
                             }
                         },
-                        enabled = isSearchEnabled,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            disabledContainerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+                            containerColor = MaterialTheme.colorScheme.primary
                         ),
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(56.dp)
+                            .height(54.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center
                         ) {
-                            Text("Buscar rutas disponibles", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            val bestRoute = matchingRoutes.firstOrNull()
+                            Text(
+                                text = if (destinationText.isNotBlank() && bestRoute != null) {
+                                    "Ver Línea ${bestRoute.letra} (${bestRoute.sentido ?: "IDA"}) en el mapa"
+                                } else {
+                                    "Ver todas las rutas de Nuevo California"
+                                },
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
                             Spacer(modifier = Modifier.width(8.dp))
                             Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = Color.White)
                         }
@@ -99,9 +193,9 @@ fun SearchDestinationScreen(
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
                 .statusBarsPadding()
-                .padding(innerPadding)
+                .padding(bottom = innerPadding.calculateBottomPadding())
         ) {
-            // --- TOP BAR (P01: Pegada arriba sin huecos) ---
+            // --- TOP BAR ---
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -118,37 +212,35 @@ fun SearchDestinationScreen(
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Atrás", tint = MaterialTheme.colorScheme.onSurface)
                 }
 
-                // Chip GPS
+                Text(
+                    text = "Planificador de ruta",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
                 Surface(
-                    color = Color(0xFFDFF0E7),
-                    shape = RoundedCornerShape(20.dp)
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(8.dp)
+                                .size(7.dp)
                                 .background(Color(0xFF2E7A5C), CircleShape)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
                         Text(
-                            text = "GPS activo",
-                            fontSize = 12.sp,
+                            text = "Nuevo California",
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF2E7A5C)
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
-                }
-
-                IconButton(
-                    onClick = {},
-                    modifier = Modifier
-                        .background(MaterialTheme.colorScheme.surface, CircleShape)
-                        .size(40.dp)
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = "Ayuda", tint = MaterialTheme.colorScheme.onSurface)
                 }
             }
 
@@ -157,7 +249,7 @@ fun SearchDestinationScreen(
             // --- ORIGIN / DESTINATION CARD ---
             Surface(
                 color = MaterialTheme.colorScheme.surface,
-                shadowElevation = 2.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 shape = RoundedCornerShape(24.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -193,7 +285,7 @@ fun SearchDestinationScreen(
                             Icon(
                                 Icons.Default.LocationOn,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -204,7 +296,7 @@ fun SearchDestinationScreen(
                             // Punto de partida
                             Column {
                                 Text(
-                                    text = "PUNTO DE PARTIDA",
+                                    text = "PARADERO O PUNTO DE PARTIDA",
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -224,18 +316,25 @@ fun SearchDestinationScreen(
                                         ),
                                         modifier = Modifier.weight(1f)
                                     )
-                                    IconButton(onClick = { originText = "Mi ubicación (GPS actual)" }, modifier = Modifier.size(28.dp)) {
+                                    IconButton(
+                                        onClick = {
+                                            originText = "Paradero Nuevo California"
+                                            originLat = -8.0905
+                                            originLng = -79.0215
+                                        },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
                                         Icon(Icons.Default.MyLocation, contentDescription = "GPS", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                                     }
                                 }
                             }
 
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp, modifier = Modifier.padding(vertical = 4.dp))
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp, modifier = Modifier.padding(vertical = 5.dp))
 
                             // Destino final
                             Column {
                                 Text(
-                                    text = "DESTINO FINAL",
+                                    text = "¿A QUÉ PARADERO O AVENIDA VAS?",
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -244,27 +343,45 @@ fun SearchDestinationScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    BasicTextField(
-                                        value = destinationText,
-                                        onValueChange = { destinationText = it },
-                                        singleLine = true,
-                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                        keyboardActions = KeyboardActions(
-                                            onSearch = {
-                                                if (isSearchEnabled) {
-                                                    onRouteSelected()
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        if (destinationText.isEmpty()) {
+                                            Text(
+                                                "Ej. Vista Alegre, Buenos Aires, Av. España, Larco...",
+                                                fontSize = 13.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        BasicTextField(
+                                            value = destinationText,
+                                            onValueChange = { destinationText = it },
+                                            singleLine = true,
+                                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                            keyboardActions = KeyboardActions(
+                                                onSearch = {
+                                                    val firstStop = filteredParaderos.firstOrNull()
+                                                    if (firstStop?.lat != null && firstStop.lng != null) {
+                                                        destLat = firstStop.lat
+                                                        destLng = firstStop.lng
+                                                        consultarPostgisRecomendacion(originLat, originLng, destLat, destLng)
+                                                    }
                                                 }
-                                            }
-                                        ),
-                                        textStyle = LocalTextStyle.current.copy(
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        ),
-                                        modifier = Modifier.weight(1f)
-                                    )
+                                            ),
+                                            textStyle = LocalTextStyle.current.copy(
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            ),
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
                                     if (destinationText.isNotEmpty()) {
-                                        IconButton(onClick = { destinationText = "" }, modifier = Modifier.size(28.dp)) {
+                                        IconButton(
+                                            onClick = {
+                                                destinationText = ""
+                                                rutasSugeridasPostgis = emptyList()
+                                            },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
                                             Icon(Icons.Default.Close, contentDescription = "Borrar", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
                                         }
                                     }
@@ -282,8 +399,15 @@ fun SearchDestinationScreen(
                                 .size(36.dp)
                                 .clickable {
                                     val temp = originText
-                                    originText = destinationText
+                                    originText = destinationText.ifBlank { "Vista Alegre" }
                                     destinationText = temp
+                                    val tLat = originLat
+                                    val tLng = originLng
+                                    originLat = destLat
+                                    originLng = destLng
+                                    destLat = tLat
+                                    destLng = tLng
+                                    consultarPostgisRecomendacion(originLat, originLng, destLat, destLng)
                                 }
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -297,39 +421,38 @@ fun SearchDestinationScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
 
-                    // Buttons: "En el mapa" (P03) & "Favoritos"
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         OutlinedButton(
                             onClick = { onBack(); onBackClick() },
                             shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surface),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(40.dp)
+                                .height(38.dp)
                         ) {
-                            Icon(Icons.Default.Map, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.Map, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("En el mapa", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+                            Text("Ver en mapa", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
                         }
 
                         OutlinedButton(
                             onClick = { onNavigateToFavorites() },
                             shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surface),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(40.dp)
+                                .height(38.dp)
                         ) {
-                            Icon(Icons.Default.StarBorder, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.BookmarkBorder, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Favoritos", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+                            Text("Mis guardados", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
                         }
                     }
                 }
@@ -337,240 +460,215 @@ fun SearchDestinationScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // --- SCROLLABLE LIST ---
+            // --- LISTA DINÁMICA DE RUTAS RECOMENDADAS Y PARADEROS REALES ---
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
                     .padding(horizontal = 16.dp),
-                contentPadding = PaddingValues(bottom = 80.dp), // P04: Padding for bottom button
+                contentPadding = PaddingValues(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                // 1. Si hay rutas de Nuevo California recomendadas para el destino buscado
+                if (destinationText.isNotBlank() && matchingRoutes.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = "Rutas de Nuevo California que te llevan a '$destinationText'",
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
+                    }
+                    items(matchingRoutes, key = { "rec-${it.id}" }) { ruta ->
+                        val stopsText = paraderosPorRuta[ruta.id]?.joinToString(" → ") { it.nombre }
+                            ?: "${ruta.origen ?: "Origen"} → ${ruta.destino ?: "Destino"}"
+                        Card(
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelectRouteDetail(ruta.id) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                LineBadge(code = ruta.letra, type = "MICRO", colorHex = ruta.color, size = 44.dp)
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Línea ${ruta.letra} · ${ruta.sentido ?: "IDA"}",
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 14.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = stopsText,
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = "S/ %.2f".format(ruta.tarifa),
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 13.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Abrir ruta →",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2. Paraderos Oficiales de Nuevo California S.A. (Desde Neon PostgreSQL)
                 item {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 4.dp),
+                            .padding(top = 6.dp, bottom = 2.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Navigation, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.Place, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Destinos frecuentes",
+                                text = "Paraderos oficiales (${filteredParaderos.size})",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 14.sp,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
-                        // B11: Non-clickable label
                         Text(
-                            text = "Top Trujillo",
+                            text = "Toca para elegir destino",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
 
-                items(frequentDestinations) { item ->
-                    FrequentDestinationRow(item = item, onClick = {
-                        destinationText = item.title
-                        onDestinationSelected(item.title)
-                        onRouteSelected()
-                    })
-                }
+                items(filteredParaderos, key = { "stop-${it.id}" }) { paradero ->
+                    // Identificar qué líneas pasan por este paradero
+                    val lineasQuePasan = rutasReales.filter { r ->
+                        paraderosPorRuta[r.id]?.any { p -> p.id == paradero.id || p.nombre.equals(paradero.nombre, ignoreCase = true) } == true
+                    }.map { "Línea ${it.letra} (${it.sentido ?: "IDA"})" }.distinct().ifEmpty { listOf("Línea A / C") }
 
-                item {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
+                    Card(
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                            .clickable {
+                                destinationText = paradero.nombre
+                                onDestinationSelected(paradero.nombre)
+                                if (paradero.lat != null && paradero.lng != null) {
+                                    destLat = paradero.lat
+                                    destLng = paradero.lng
+                                    consultarPostgisRecomendacion(originLat, originLng, destLat, destLng)
+                                }
+                            }
                     ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shape = CircleShape,
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Default.DirectionsBus,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.width(12.dp))
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    paradero.nombre,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "${paradero.referencia ?: "Paradero oficial"} • ${lineasQuePasan.joinToString(", ")}",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Icon(
+                                Icons.Default.NorthEast,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+
+                // 3. Tus destinos guardados
+                if (savedDestinations.isNotEmpty()) {
+                    item {
+                        Spacer(modifier = Modifier.height(6.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.History, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.Bookmark, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Búsquedas recientes",
+                                text = "Tus destinos guardados",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 14.sp,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
-                        Text(
-                            text = "BORRAR HISTORIAL",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.clickable { recentSearches.clear() }
-                        )
+                    }
+                    itemsIndexed(savedDestinations, key = { idx, it -> "fav-${idx}-${it.title}-${it.address}" }) { _, fav ->
+                        Card(
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    destinationText = fav.address.ifBlank { fav.title }
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.Star, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(fav.title, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
+                                    Text(fav.address, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
                     }
                 }
-
-                items(recentSearches) { recent ->
-                    RecentSearchRow(item = recent, onClick = {
-                        val dest = if (recent.routeTitle.contains("→")) recent.routeTitle.substringAfter("→").trim() else recent.routeTitle
-                        destinationText = dest
-                        onDestinationSelected(dest)
-                        onRouteSelected()
-                    })
-                }
             }
-        }
-    }
-}
-
-data class FrequentDestination(
-    val title: String,
-    val category: String,
-    val subtitle: String,
-    val distance: String,
-    val time: String,
-    val icon: androidx.compose.ui.graphics.vector.ImageVector
-)
-
-data class RecentSearchItem(
-    val routeTitle: String,
-    val details: String
-)
-
-@Composable
-fun FrequentDestinationRow(item: FrequentDestination, onClick: () -> Unit) {
-    Card(
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onClick() }
-    ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                shape = CircleShape,
-                modifier = Modifier.size(40.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        item.icon,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.width(12.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    item.title,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        shape = RoundedCornerShape(6.dp)
-                    ) {
-                        Text(
-                            item.category,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        item.subtitle,
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    item.distance,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp,
-                    color = Color(0xFF2E7A5C)
-                )
-                Text(
-                    item.time,
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun RecentSearchRow(item: RecentSearchItem, onClick: () -> Unit = {}) {
-    Card(
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onClick() }
-    ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shape = CircleShape,
-                modifier = Modifier.size(36.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.Default.History,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.width(12.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    item.routeTitle,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    item.details,
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            Icon(
-                Icons.Default.NorthEast,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp)
-            )
         }
     }
 }

@@ -9,11 +9,15 @@ import android.os.Looper
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.horizontalScroll
@@ -28,13 +32,19 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import androidx.core.content.ContextCompat
 import com.google.android.gms.location.*
 import com.google.android.gms.maps.model.CameraPosition
@@ -42,9 +52,12 @@ import com.google.android.gms.maps.model.LatLng
 import com.google.android.gms.maps.model.MapStyleOptions
 import com.google.maps.android.compose.*
 import com.miempresa.rutatrujillo.R
+import com.miempresa.rutatrujillo.data.model.Ruta
 import com.miempresa.rutatrujillo.data.repository.AuthRepository
 import com.miempresa.rutatrujillo.data.repository.RutaRepository
+import com.miempresa.rutatrujillo.feature.mapa.data.ColaborativoBusRequest
 import com.miempresa.rutatrujillo.feature.mapa.data.UnidadPosicionDto
+import com.miempresa.rutatrujillo.ui.theme.TruxiGradientBrush
 import com.miempresa.rutatrujillo.feature.mapa.ui.BusMarker
 import com.miempresa.rutatrujillo.feature.mapa.ui.InnovacionHelper
 import com.miempresa.rutatrujillo.feature.mapa.data.ParaderoSeguridadDto
@@ -52,6 +65,7 @@ import com.google.android.gms.maps.model.BitmapDescriptorFactory
 import com.miempresa.rutatrujillo.feature.mapa.data.PasajeroEsperandoDto
 import com.miempresa.rutatrujillo.feature.mapa.data.PasajeroEsperandoRequest
 import com.miempresa.rutatrujillo.feature.mapa.ui.PasajeroEsperandoMarker
+import com.miempresa.rutatrujillo.feature.mapa.ui.calcularPosicionPasajeroSinSolape
 import kotlinx.coroutines.Dispatchers
 
 
@@ -66,6 +80,7 @@ fun HomeScreen(
     onNavigateToSearch: () -> Unit,
     onNavigateToLines: () -> Unit = {},
     onSelectLineDetail: () -> Unit = {},
+    onSelectRouteById: (Long) -> Unit = { onSelectLineDetail() },
     onGpsDisabled: () -> Unit = {},
     onProfileClick: () -> Unit = {},
     onLogoutClick: () -> Unit = {},
@@ -77,9 +92,12 @@ fun HomeScreen(
     val fusedLocationClient = remember { LocationServices.getFusedLocationProviderClient(context) }
 
 
-    // Theme & User Session
+    // Theme & User Session (Predeterminado: Concepto 2 OLED Carbon = 2)
     val isSystemDark = isSystemInDarkTheme()
-    var themeMode by remember { mutableIntStateOf(AuthRepository.getThemeMode(context)) }
+    val observedTheme by AuthRepository.themeModeFlow.collectAsState()
+    var themeMode by remember(observedTheme) {
+        mutableIntStateOf(observedTheme ?: AuthRepository.getThemeMode(context))
+    }
     val isDarkTheme = when (themeMode) {
         1 -> false
         2 -> true
@@ -91,6 +109,17 @@ fun HomeScreen(
     var showLogoutDialog by remember { mutableStateOf(false) }
     var showTermsSheet by remember { mutableStateOf(false) }
     var showTipsSheet by remember { mutableStateOf(false) }
+    var showOnBoardSheet by remember { mutableStateOf(false) }
+
+    // Modo A Bordo (Crowdsourcing estilo Waze/Moovit — 100% independiente sin depender de la app de conductor)
+    var isOnBoardMode by remember { mutableStateOf(false) }
+    var onBoardRutaId by remember { mutableStateOf(1L) }
+    var onBoardLetra by remember { mutableStateOf("A") }
+    var onBoardSentido by remember { mutableStateOf("IDA") }
+    var onBoardOcupacion by remember { mutableStateOf("LIBRE") }
+    var passengerSpeedKmh by remember { mutableStateOf(0f) }
+    var passengerBearing by remember { mutableStateOf(0) }
+    var rutasDisponibles by remember { mutableStateOf<List<Ruta>>(emptyList()) }
 
 
     val trujilloDefault = LatLng(-8.1116, -79.0287)
@@ -131,6 +160,8 @@ fun HomeScreen(
                 override fun onLocationResult(locationResult: LocationResult) {
                     for (location in locationResult.locations) {
                         passengerLocation = LatLng(location.latitude, location.longitude)
+                        passengerSpeedKmh = if (location.hasSpeed()) location.speed * 3.6f else 0f
+                        passengerBearing = if (location.hasBearing()) location.bearing.toInt() % 360 else 0
                     }
                 }
             }
@@ -176,41 +207,51 @@ fun HomeScreen(
     var modoAhorroDatos by remember { mutableStateOf(AuthRepository.isDataSaverEnabled(context)) }
     LaunchedEffect(Unit) {
         try { paraderosSeguros = rutaRepository.getParaderosSeguros() } catch (_: Exception) {}
+        try { rutasDisponibles = rutaRepository.getRutas() } catch (_: Exception) {}
     }
 
 
-    // Retirar presencia si la app se destruye o sale de Home
+    // Retirar bus colaborativo si el usuario sale de Home (usa CoroutineScope independiente porque rememberCoroutineScope ya está cancelado en onDispose)
     DisposableEffect(uniquePassengerKey) {
         onDispose {
-            scope.launch(Dispatchers.IO) {
+            kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
                 try {
-                    rutaRepository.retirarPasajeroEsperando(uniquePassengerKey)
+                    rutaRepository.retirarBusColaborativo(uniquePassengerKey)
                 } catch (_: Exception) {}
             }
         }
     }
 
+    val latestPassengerLocation by rememberUpdatedState(passengerLocation)
+    val latestSpeedKmh by rememberUpdatedState(passengerSpeedKmh)
+    val latestBearing by rememberUpdatedState(passengerBearing)
 
-    // Transmitir presencia de este pasajero a la red global de buses y Django web
-    LaunchedEffect(hasLocationPermission, passengerLocation) {
+    // Transmitir Modo A Bordo solo si está activo y pollear buses en vivo (sin registrar pasajeros fantasma en Ruta 1)
+    LaunchedEffect(hasLocationPermission, isOnBoardMode, onBoardRutaId, onBoardLetra, onBoardSentido, onBoardOcupacion) {
         while (true) {
             try {
-                if (hasLocationPermission && passengerLocation != trujilloDefault) {
-                    rutaRepository.registrarPasajeroEsperando(
-                        PasajeroEsperandoRequest(
-                            pasajeroKey = uniquePassengerKey,
-                            nombre = displayName,
-                            rutaId = 1L,
-                            letra = "A",
-                            lat = passengerLocation.latitude,
-                            lng = passengerLocation.longitude,
-                            cantidadPersonas = 1,
-                            paraderoCercano = "En ruta · Nuevo California"
+                val locActual = latestPassengerLocation
+                if (isOnBoardMode && hasLocationPermission && locActual != trujilloDefault) {
+                    val rutaIdReal = rutasDisponibles.firstOrNull {
+                        it.letra.equals(onBoardLetra, ignoreCase = true) &&
+                            it.sentido.equals(onBoardSentido, ignoreCase = true)
+                    }?.id ?: onBoardRutaId
+                    rutaRepository.registrarBusColaborativo(
+                        ColaborativoBusRequest(
+                            sessionKey = uniquePassengerKey,
+                            rutaId = rutaIdReal,
+                            letra = onBoardLetra,
+                            sentido = onBoardSentido,
+                            color = "#A855F7",
+                            lat = locActual.latitude,
+                            lng = locActual.longitude,
+                            velocidadKmh = latestSpeedKmh,
+                            rumboGrados = latestBearing,
+                            ocupacion = onBoardOcupacion
                         )
                     )
                 }
                 unidadesEnVivo = rutaRepository.getPosicionesUnidades(null)
-                pasajerosEnVivo = rutaRepository.getPasajerosEsperando(null)
             } catch (_: Exception) {}
             delay(2500L)
         }
@@ -232,13 +273,13 @@ fun HomeScreen(
                         .verticalScroll(rememberScrollState())
                         .padding(20.dp)
                 ) {
-                    // Logo TruxiGo en el Drawer
+                    // Logo TruxiGo transparente en el Drawer (sin caja blanca)
                     Image(
                         painter = painterResource(id = R.drawable.logo_truxigo),
                         contentDescription = "TruxiGo",
                         modifier = Modifier
-                            .width(170.dp)
-                            .height(37.dp),
+                            .padding(vertical = 4.dp)
+                            .height(32.dp),
                         contentScale = ContentScale.Fit
                     )
 
@@ -380,7 +421,7 @@ fun HomeScreen(
 
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "Versión 1.0.0 • RutaTrujillo",
+                        text = "Versión 2.0.0 • TruxiGo",
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.align(Alignment.CenterHorizontally)
@@ -403,9 +444,11 @@ fun HomeScreen(
             }
 
 
+            val mapTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 144.dp
             GoogleMap(
                 modifier = Modifier.fillMaxSize(),
                 cameraPositionState = cameraPositionState,
+                contentPadding = PaddingValues(top = mapTopPadding, bottom = 220.dp),
                 properties = MapProperties(
                     mapType = mapType,
                     isMyLocationEnabled = hasLocationPermission,
@@ -424,78 +467,91 @@ fun HomeScreen(
                         state = MarkerState(position = LatLng(seguro.lat, seguro.lng)),
                         title = "🛡️ Paradero Seguro: ${seguro.nombre} (★ ${seguro.calificacion})",
                         snippet = "${if (seguro.iluminado) "💡 Iluminado" else "⚠️ Poca luz"} • ${if (seguro.serenazgo) "👮 Serenazgo" else "🏪 Comercios"}",
-                        icon = BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_GREEN)
+                        icon = BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_VIOLET)
                     )
                 }
-                pasajerosEnVivo.forEach { pasajero ->
-                    PasajeroEsperandoMarker(pasajero = pasajero)
-                }
+                // Privacidad y rendimiento: en la app del pasajero solo se muestran buses y paraderos (no otros pasajeros)
                 unidadesEnVivo.forEach { unidad ->
-                    BusMarker(unidad = unidad, onClick = { onSelectLineDetail() })
+                    BusMarker(unidad = unidad, onClick = { onSelectRouteById(unidad.rutaId) })
                 }
             }
-            /*
-                )
-            )
 
-
-            */
-            // --- CONTROLES SUPERIORES (M01 & M05) ---
+            // --- CONTROLES SUPERIORES MINIMALISTAS (0 Lag / Borde 1dp) ---
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(16.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
-                Card(
-                    shape = RoundedCornerShape(28.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.ic_truxigo_bus),
+                        Icon(
+                            imageVector = Icons.Default.DirectionsBus,
                             contentDescription = "TruxiGo",
-                            modifier = Modifier.size(28.dp),
-                            contentScale = ContentScale.Fit
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
                         )
-                        Spacer(modifier = Modifier.width(12.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
                         Column(
                             modifier = Modifier
                                 .weight(1f)
                                 .clickable { onNavigateToSearch() }
                         ) {
                             Text(
-                                text = "¿A dónde quieres ir?",
+                                text = "¿A dónde vas en Trujillo?",
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp,
+                                fontSize = 14.sp,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = if (hasLocationPermission) "GPS activo • Trujillo" else "Ubicación desactivada",
-                                fontSize = 12.sp,
-                                color = if (hasLocationPermission) Color(0xFF2E7A5C) else MaterialTheme.colorScheme.error,
-                                fontWeight = FontWeight.Bold
+                                text = if (hasLocationPermission) "Tránsito de Trujillo • GPS en vivo" else "Ubicación desactivada",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.Medium
                             )
                         }
 
+                        // Botón rápido para alternar Oscuro OLED (Concepto 2) / Tema Claro
+                        IconButton(
+                            onClick = {
+                                val next = if (isDarkTheme) 1 else 2
+                                themeMode = next
+                                AuthRepository.setThemeMode(context, next)
+                            },
+                            modifier = Modifier
+                                .background(MaterialTheme.colorScheme.surfaceContainer, CircleShape)
+                                .size(34.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isDarkTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
+                                contentDescription = "Cambiar tema",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
 
-                        // Avatar M05 -> Opens Navigation Drawer
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        // Avatar M05 -> Abre Navigation Drawer
                         IconButton(
                             onClick = { scope.launch { drawerState.open() } },
                             modifier = Modifier
                                 .background(MaterialTheme.colorScheme.primaryContainer, CircleShape)
-                                .size(36.dp)
+                                .size(34.dp)
                         ) {
                             Text(
-                                text = (userData["name"]?.take(1) ?: "R"),
+                                text = (userData["name"]?.take(1) ?: "T"),
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                fontSize = 14.sp
+                                fontSize = 13.sp
                             )
                         }
                     }
@@ -517,6 +573,32 @@ fun HomeScreen(
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState())
                     ) {
+                        // Chip principal de Crowdsourcing Independiente ("Modo A Bordo" estilo Waze/Moovit)
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (isOnBoardMode) Color(0xFFFB923C) else Color(0xFF9333EA),
+                            modifier = Modifier.clickable { showOnBoardSheet = true }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = if (isOnBoardMode) Icons.Default.Sensors else Icons.Default.DirectionsBus,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = if (isOnBoardMode) Color(0xFF140C04) else Color.White
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (isOnBoardMode) "A bordo · Ruta $onBoardLetra" else "Voy a bordo",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (isOnBoardMode) Color(0xFF140C04) else Color.White
+                                )
+                            }
+                        }
+
                         QuickChip(
                             icon = Icons.Default.Chat,
                             label = "Bot WhatsApp",
@@ -548,8 +630,8 @@ fun HomeScreen(
                                 AuthRepository.setDataSaverEnabled(context, modoAhorroDatos)
                             }
                         )
-                        QuickChip(icon = Icons.Default.ShoppingBag, label = "Mall Plaza", onClick = onNavigateToSearch)
-                        QuickChip(icon = Icons.Default.School, label = "U.N.T.", onClick = onNavigateToSearch)
+                        QuickChip(icon = Icons.Default.DirectionsBus, label = "Vista Alegre · Línea A", onClick = { onSelectRouteById(1L) })
+                        QuickChip(icon = Icons.Default.DirectionsBus, label = "Buenos Aires · Línea C", onClick = { onSelectRouteById(2L) })
                     }
                 }
             }
@@ -627,115 +709,354 @@ fun HomeScreen(
             }
 
 
-            // --- PANEL INFERIOR: LÍNEAS CERCANAS ---
-            AnimatedVisibility(
-                visible = !isMapMoving,
-                enter = fadeIn(),
-                exit = fadeOut(),
+            // --- PANEL INFERIOR DESLIZABLE CON EL DEDO (SWIPE DOWN / UP) ---
+            val density = LocalDensity.current
+            val peekHeightPx = with(density) { 76.dp.toPx() }
+            var sheetHeightPx by remember { mutableIntStateOf(0) }
+            var isSheetCollapsed by remember { mutableStateOf(false) }
+            var dragDeltaPx by remember { mutableFloatStateOf(0f) }
+            var isDraggingSheet by remember { mutableStateOf(false) }
+
+            val maxCollapseOffsetPx = (sheetHeightPx - peekHeightPx).coerceAtLeast(0f)
+            val baseOffsetPx = if (isSheetCollapsed) maxCollapseOffsetPx else 0f
+            val liveOffsetPx = (baseOffsetPx + dragDeltaPx).coerceIn(0f, maxCollapseOffsetPx.coerceAtLeast(1f))
+            val animatedOffsetPx by animateFloatAsState(
+                targetValue = if (isDraggingSheet) liveOffsetPx else baseOffsetPx,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                ),
+                label = "homeBottomSheetOffset"
+            )
+
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
+                    .offset { IntOffset(0, animatedOffsetPx.roundToInt()) }
+                    .onSizeChanged { size ->
+                        if (size.height > 0) sheetHeightPx = size.height
+                    }
+                    .pointerInput(maxCollapseOffsetPx) {
+                        detectVerticalDragGestures(
+                            onDragStart = {
+                                isDraggingSheet = true
+                                dragDeltaPx = 0f
+                            },
+                            onVerticalDrag = { change, dragAmount ->
+                                change.consume()
+                                dragDeltaPx += dragAmount
+                            },
+                            onDragEnd = {
+                                val threshold = (maxCollapseOffsetPx * 0.2f).coerceAtLeast(36f)
+                                isSheetCollapsed = when {
+                                    !isSheetCollapsed && dragDeltaPx > threshold -> true
+                                    isSheetCollapsed && dragDeltaPx < -threshold -> false
+                                    else -> (baseOffsetPx + dragDeltaPx) > (maxCollapseOffsetPx * 0.5f)
+                                }
+                                dragDeltaPx = 0f
+                                isDraggingSheet = false
+                            },
+                            onDragCancel = {
+                                dragDeltaPx = 0f
+                                isDraggingSheet = false
+                            }
+                        )
+                    }
             ) {
-                Card(
+                val activeBus = unidadesEnVivo.firstOrNull()
+
+                Surface(
                     shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 14.dp)
+                    ) {
+                        // Indicador superior de arrastre
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(bottom = 8.dp),
+                                .padding(bottom = 14.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .width(36.dp)
+                                    .width(38.dp)
                                     .height(4.dp)
-                                    .background(MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(2.dp))
+                                    .background(MaterialTheme.colorScheme.outline, RoundedCornerShape(2.dp))
                             )
                         }
 
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.DirectionsBus, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Líneas cercanas", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface)
-                                Spacer(modifier = Modifier.width(8.dp))
+                        if (activeBus == null) {
+                            // ESTADO REAL CUANDO NO HAY NINGÚN BUS TRANSMITIENDO GPS
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Surface(
-                                    color = Color(0xFFDFF0E7),
-                                    shape = RoundedCornerShape(12.dp)
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    shape = RoundedCornerShape(20.dp),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.DirectionsBus,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text(
+                                            text = "Sin unidades activas",
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+
+                                Surface(
+                                    color = Color(0xFF9333EA),
+                                    shape = RoundedCornerShape(20.dp),
+                                    modifier = Modifier.clickable { onNavigateToLines() }
                                 ) {
                                     Text(
-                                        "En vivo",
-                                        color = Color(0xFF2E7A5C),
-                                        fontSize = 10.sp,
+                                        text = "Ver rutas",
+                                        color = Color.White,
+                                        fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
                                     )
                                 }
                             }
+
+                            Spacer(modifier = Modifier.height(14.dp))
+
                             Text(
-                                "Ver todas",
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
-                                modifier = Modifier.clickable { onNavigateToLines() }
+                                text = "0 buses en ruta ahora",
+                                fontSize = 21.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = (-0.4).sp,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
-                        }
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "Tránsito de Trujillo · Esperando salida de unidades",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
 
+                            Spacer(modifier = Modifier.height(14.dp))
 
-                        Spacer(modifier = Modifier.height(12.dp))
-                        if (unidadesEnVivo.isEmpty()) {
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onNavigateToLines() }
+                                    .clickable { showOnBoardSheet = true }
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Default.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Icon(
+                                        imageVector = Icons.Default.Sensors,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text("Esperando salida de unidades", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                        Text("Inicia una vuelta en Modo Conductor para ver la unidad aquí en tiempo real.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            text = "¿Ya estás dentro de un micro?",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "Toca aquí para activar 'Voy a bordo' y compartir su ubicación en vivo con la comunidad de Trujillo.",
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                 }
                             }
                         } else {
-                            Column(
+                            // ESTADO REAL CUANDO HAY UNIDADES ACTIVAS EN VIVO (Oficial o Comunidad)
+                            val isCommunityBus = activeBus.placa.equals("COMUNIDAD", ignoreCase = true)
+                            val routeCodeLabel = "Ruta ${activeBus.letra}"
+                            val routeTitleLabel = if (isCommunityBus) {
+                                "Ruta ${activeBus.letra} · Comunidad en vivo"
+                            } else {
+                                "Unidad ${activeBus.placa ?: "En ruta"} · Ruta ${activeBus.letra}"
+                            }
+                            val routeSubtitleLabel = if (isCommunityBus) {
+                                "Compartido por pasajero a bordo · Próx.: ${activeBus.proximoParadero ?: "En recorrido"}"
+                            } else {
+                                "GPS Oficial · Próx.: ${activeBus.proximoParadero ?: "En recorrido"} · ${activeBus.velocidadKmh?.toInt() ?: 0} km/h"
+                            }
+                            val primaryEta = activeBus.etaMin ?: 1
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    color = Color(0xFFFB923C),
+                                    shape = RoundedCornerShape(20.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Sensors,
+                                            contentDescription = null,
+                                            tint = Color(0xFF140C04),
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text(
+                                            text = "En vivo (${unidadesEnVivo.size})",
+                                            color = Color(0xFF140C04),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    }
+                                }
+
+                                Surface(
+                                    color = Color(0xFF9333EA),
+                                    shape = RoundedCornerShape(20.dp),
+                                    modifier = Modifier.clickable { onNavigateToLines() }
+                                ) {
+                                    Text(
+                                        text = routeCodeLabel,
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(14.dp))
+
+                            Text(
+                                text = routeTitleLabel,
+                                fontSize = 21.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = (-0.4).sp,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.clickable { onSelectRouteById(activeBus.rutaId) }
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = routeSubtitleLabel,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "Ver rutas",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.clickable { onNavigateToLines() }
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(14.dp))
+
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 260.dp)
-                                    .verticalScroll(rememberScrollState())
+                                    .clickable { onSelectRouteById(activeBus.rutaId) }
                             ) {
-                                unidadesEnVivo.forEach { bus ->
-                                    val ocupTag = when (bus.ocupacion?.uppercase()) {
-                                        "LLENO" -> "🔴 Lleno"
-                                        "DE_PIE" -> "🟡 De pie"
-                                        else -> "🟢 Libre"
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column {
+                                        Text(
+                                            text = "Llegada est.",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = "$primaryEta min",
+                                            fontSize = 20.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
                                     }
-                                    BusNearbyCard(
-                                        lineCode = bus.letra,
-                                        lineType = "MICRO",
-                                        colorHex = bus.color ?: "#2E7A5C",
-                                        title = "Unidad ${bus.placa ?: "En Ruta"} • Línea ${bus.letra} (${bus.sentido ?: "IDA"})",
-                                        route = "Próx.: ${bus.proximoParadero ?: "En recorrido"} • ${bus.velocidadKmh?.toInt() ?: 28} km/h",
-                                        time = "${bus.etaMin ?: 2} min",
-                                        nextTime = "$ocupTag • ${bus.conductorNombre ?: "GPS en vivo"}",
-                                        onClick = onSelectLineDetail
+
+                                    Box(
+                                        modifier = Modifier
+                                            .width(1.dp)
+                                            .height(34.dp)
+                                            .background(MaterialTheme.colorScheme.outline)
                                     )
-                                    Spacer(modifier = Modifier.height(8.dp))
+
+                                    TabularStopTime(stopCode = "Vel.", minutes = "${activeBus.velocidadKmh?.toInt() ?: 0} km/h")
+                                    TabularStopTime(stopCode = "Sentido", minutes = activeBus.sentido ?: "IDA")
+                                    TabularStopTime(stopCode = "Estado", minutes = activeBus.ocupacion ?: "LIBRE")
+                                }
+                            }
+
+                            if (unidadesEnVivo.size > 1) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 150.dp)
+                                        .verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    unidadesEnVivo.drop(1).forEach { bus ->
+                                        val ocupTag = when (bus.ocupacion?.uppercase()) {
+                                            "LLENO" -> "Lleno"
+                                            "DE_PIE" -> "De pie"
+                                            else -> "Asientos libres"
+                                        }
+                                        BusNearbyCard(
+                                            lineCode = bus.letra,
+                                            lineType = "RUTA",
+                                            colorHex = bus.color ?: "#A855F7",
+                                            title = "Unidad ${bus.placa ?: "En Ruta"} • Ruta ${bus.letra}",
+                                            route = "${bus.proximoParadero ?: "En recorrido"} • ${bus.velocidadKmh?.toInt() ?: 0} km/h",
+                                            time = "${bus.etaMin ?: 1} min",
+                                            nextTime = ocupTag,
+                                            onClick = { onSelectRouteById(bus.rutaId) }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -745,6 +1066,207 @@ fun HomeScreen(
         }
     }
 
+
+    // Modal Bottom Sheet: Modo A Bordo (Crowdsourcing Independiente estilo Waze / Moovit)
+    if (showOnBoardSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showOnBoardSheet = false },
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            val lineasOpciones = remember(rutasDisponibles) {
+                if (rutasDisponibles.isNotEmpty()) {
+                    rutasDisponibles.distinctBy { it.letra }.take(6).map { it.id to it.letra }
+                } else {
+                    listOf(1L to "A", 2L to "B", 3L to "C")
+                }
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 12.dp)
+                    .navigationBarsPadding()
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isOnBoardMode) "Compartiendo bus en vivo" else "Modo A Bordo (Comunidad)",
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Comparte de forma anónima el GPS del micro donde viajas para ayudar a otros pasajeros en Trujillo.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(18.dp))
+
+                Text("¿En qué línea estás viajando?", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    lineasOpciones.forEach { (rId, letra) ->
+                        val selected = onBoardLetra == letra
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                            ),
+                            modifier = Modifier.clickable {
+                                onBoardRutaId = rId
+                                onBoardLetra = letra
+                            }
+                        ) {
+                            Text(
+                                text = "Ruta $letra",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Text("Sentido del recorrido", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("IDA", "VUELTA").forEach { sentidoOpt ->
+                        val selected = onBoardSentido == sentidoOpt
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable {
+                                    onBoardSentido = sentidoOpt
+                                    rutasDisponibles.firstOrNull {
+                                        it.letra.equals(onBoardLetra, ignoreCase = true) &&
+                                            it.sentido.equals(sentidoOpt, ignoreCase = true)
+                                    }?.let { onBoardRutaId = it.id }
+                                }
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = sentidoOpt,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Text("¿Cómo viene de asientos?", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("LIBRE" to "Libre", "DE_PIE" to "De pie", "LLENO" to "Lleno").forEach { (code, label) ->
+                        val selected = onBoardOcupacion == code
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { onBoardOcupacion = code }
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(22.dp))
+
+                if (isOnBoardMode) {
+                    OutlinedButton(
+                        onClick = {
+                            isOnBoardMode = false
+                            showOnBoardSheet = false
+                            scope.launch(Dispatchers.IO) {
+                                try {
+                                    rutaRepository.retirarBusColaborativo(uniquePassengerKey)
+                                    unidadesEnVivo = rutaRepository.getPosicionesUnidades(null)
+                                } catch (_: Exception) {}
+                            }
+                        },
+                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                        shape = RoundedCornerShape(26.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                    ) {
+                        Text("Ya bajé del bus (Dejar de compartir)", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .clip(RoundedCornerShape(26.dp))
+                            .background(TruxiGradientBrush)
+                            .clickable {
+                                isOnBoardMode = true
+                                showOnBoardSheet = false
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Compartir ubicación del bus en vivo",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
+    }
 
     // Logout Confirmation Dialog
     if (showLogoutDialog) {
@@ -829,13 +1351,13 @@ fun HomeScreen(
                 TipItem(
                     icon = Icons.Default.PanTool,
                     title = "Avisar que esperas la unidad",
-                    desc = "En el detalle de la ruta pulsa 'Avisar espera'. Tu punto aparecerá en la pantalla del conductor y en el centro de control Django."
+                    desc = "En el seguimiento de la ruta pulsa 'Esperando bus'. Tu ubicación aparecerá en el mapa del conductor en tiempo real."
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 TipItem(
                     icon = Icons.Default.Badge,
                     title = "Modo Conductor",
-                    desc = "Para choferes autorizados de Nuevo California: ingresa con tu DNI para iniciar tus vueltas asignadas y transmitir tu GPS."
+                    desc = "Para choferes afiliados a TruxiGo: ingresa con tu DNI para iniciar tus vueltas asignadas y transmitir tu GPS."
                 )
                 Spacer(modifier = Modifier.height(20.dp))
                 Button(
@@ -852,18 +1374,38 @@ fun HomeScreen(
 
 
 @Composable
+fun TabularStopTime(stopCode: String, minutes: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = stopCode,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = minutes,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
+
+@Composable
 fun QuickChip(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 2.dp,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = Modifier.clickable { onClick() }
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
             Spacer(modifier = Modifier.width(6.dp))
             Text(label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
         }
@@ -925,8 +1467,9 @@ fun BusNearbyCard(
     onClick: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onClick() }
@@ -935,7 +1478,7 @@ fun BusNearbyCard(
             modifier = Modifier.padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            LineBadge(code = lineCode, type = lineType, colorHex = colorHex, size = 48.dp)
+            LineBadge(code = lineCode, type = lineType, colorHex = colorHex, size = 44.dp)
 
 
             Spacer(modifier = Modifier.width(12.dp))
@@ -948,7 +1491,7 @@ fun BusNearbyCard(
 
 
             Column(horizontalAlignment = Alignment.End) {
-                Text(time, fontWeight = FontWeight.ExtraBold, color = Color(0xFF2E7A5C), fontSize = 14.sp)
+                Text(time, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary, fontSize = 14.sp)
                 Text(nextTime, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

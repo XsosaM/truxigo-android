@@ -1,0 +1,68 @@
+{
+  "project_info": {
+    "project_number": "466447438772",
+    "project_id": "truxigo",
+    "storage_bucket": "truxigo.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:466447438772:android:3619d55eb58b2780e4d8e1",
+        "android_client_info": {
+          "package_name": "com.miempresa.rutatrujillo.pasajero"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "466447438772-bfk3vmtavldknvtu9993puhgkm5oauo2.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCqS_IjbdCwVldVuTCEzlwi8tqvMWQBKx0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "466447438772-bfk3vmtavldknvtu9993puhgkm5oauo2.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:466447438772:android:5773ef1b55d5b739e4d8e1",
+        "android_client_info": {
+          "package_name": "com.miempresa.rutatrujillo.conductor"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "466447438772-bfk3vmtavldknvtu9993puhgkm5oauo2.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCqS_IjbdCwVldVuTCEzlwi8tqvMWQBKx0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "466447438772-bfk3vmtavldknvtu9993puhgkm5oauo2.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

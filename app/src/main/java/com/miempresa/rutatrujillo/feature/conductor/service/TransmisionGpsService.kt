@@ -1,17 +1,20 @@
 package com.miempresa.rutatrujillo.feature.conductor.service
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import com.google.android.gms.location.*
 import com.miempresa.rutatrujillo.R
 import com.miempresa.rutatrujillo.feature.conductor.data.PosicionesRepository
@@ -19,6 +22,7 @@ import com.miempresa.rutatrujillo.feature.conductor.local.PosicionPendiente
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -41,25 +45,29 @@ class TransmisionGpsService : Service() {
     private lateinit var repo: PosicionesRepository
     private var turnoId: Int = -1
 
-    private val dateFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", Locale.US)
+    private fun formatIsoUtc(millis: Long): String {
+        val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
+        sdf.timeZone = java.util.TimeZone.getTimeZone("UTC")
+        return sdf.format(Date(millis))
+    }
 
     private val callback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
-            result.locations.forEach { loc ->
-                serviceScope.launch {
-                    repo.encolar(
-                        PosicionPendiente(
-                            turnoId = turnoId,
-                            lat = loc.latitude,
-                            lng = loc.longitude,
-                            velocidadKmh = if (loc.hasSpeed() && loc.speed > 0f) loc.speed * 3.6f else 26f,
-                            rumboGrados = if (loc.hasBearing()) loc.bearing.toInt() % 360 else 90,
-                            precisionM = if (loc.hasAccuracy()) loc.accuracy else 10f,
-                            registradoEn = dateFormat.format(Date(loc.time))
-                        )
+            val loc = result.lastLocation ?: return
+            if (turnoId <= 0) return
+            serviceScope.launch {
+                repo.encolar(
+                    PosicionPendiente(
+                        turnoId = turnoId,
+                        lat = loc.latitude,
+                        lng = loc.longitude,
+                        velocidadKmh = if (loc.hasSpeed()) loc.speed * 3.6f else 0f,
+                        rumboGrados = if (loc.hasBearing()) loc.bearing.toInt() % 360 else 0,
+                        precisionM = if (loc.hasAccuracy()) loc.accuracy else 10f,
+                        registradoEn = formatIsoUtc(loc.time)
                     )
-                    repo.enviarPendientes(turnoId)
-                }
+                )
+                repo.enviarPendientes(turnoId)
             }
         }
     }
@@ -77,16 +85,29 @@ class TransmisionGpsService : Service() {
             return START_NOT_STICKY
         }
 
+        val hasFine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!hasFine && !hasCoarse) {
+            // En Android 14+ (API 34+), iniciar un ForegroundService de tipo LOCATION sin permiso otorgado lanza SecurityException.
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
         turnoId = intent?.getIntExtra(EXTRA_TURNO_ID, -1) ?: -1
         val placa = intent?.getStringExtra(EXTRA_PLACA).orEmpty()
         crearCanal()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ServiceCompat.startForeground(
-                this, NOTIF_ID, notificacion(placa),
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-            )
-        } else {
-            startForeground(NOTIF_ID, notificacion(placa))
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceCompat.startForeground(
+                    this, NOTIF_ID, notificacion(placa),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+                )
+            } else {
+                startForeground(NOTIF_ID, notificacion(placa))
+            }
+        } catch (e: Exception) {
+            stopSelf()
+            return START_NOT_STICKY
         }
 
         fused = LocationServices.getFusedLocationProviderClient(this)
@@ -103,8 +124,8 @@ class TransmisionGpsService : Service() {
                             turnoId = turnoId,
                             lat = loc.latitude,
                             lng = loc.longitude,
-                            velocidadKmh = if (loc.hasSpeed() && loc.speed > 0f) loc.speed * 3.6f else 26f,
-                            rumboGrados = if (loc.hasBearing()) loc.bearing.toInt() % 360 else 90
+                            velocidadKmh = if (loc.hasSpeed()) loc.speed * 3.6f else 0f,
+                            rumboGrados = if (loc.hasBearing()) loc.bearing.toInt() % 360 else 0
                         )
                     }
                 }
@@ -135,9 +156,20 @@ class TransmisionGpsService : Service() {
     }
 
     private fun detener() {
-        if (::fused.isInitialized) fused.removeLocationUpdates(callback)
-        serviceScope.launch { repo.enviarPendientes(turnoId) }
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        try {
+            if (::fused.isInitialized) fused.removeLocationUpdates(callback)
+        } catch (_: Exception) {}
+        try {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } catch (_: Exception) {}
         stopSelf()
+    }
+
+    override fun onDestroy() {
+        try {
+            if (::fused.isInitialized) fused.removeLocationUpdates(callback)
+        } catch (_: Exception) {}
+        serviceScope.cancel()
+        super.onDestroy()
     }
 }

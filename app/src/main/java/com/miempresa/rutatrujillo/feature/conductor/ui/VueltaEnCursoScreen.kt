@@ -5,9 +5,13 @@ import android.content.pm.PackageManager
 import android.os.Looper
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -20,10 +24,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import androidx.core.content.ContextCompat
 import com.google.android.gms.location.*
 import com.google.android.gms.maps.model.CameraPosition
@@ -41,6 +50,8 @@ import com.miempresa.rutatrujillo.feature.conductor.service.TransmisionGpsServic
 import com.miempresa.rutatrujillo.feature.mapa.data.PasajeroEsperandoDto
 import com.miempresa.rutatrujillo.feature.mapa.ui.InnovacionHelper
 import com.miempresa.rutatrujillo.feature.mapa.ui.PasajeroEsperandoMarker
+import com.miempresa.rutatrujillo.feature.mapa.ui.PasajeroGrupo
+import com.miempresa.rutatrujillo.feature.mapa.ui.agruparPasajerosPorZona
 import com.miempresa.rutatrujillo.feature.mapa.ui.crearIconoBus
 import com.miempresa.rutatrujillo.ui.components.LineBadge
 import kotlinx.coroutines.delay
@@ -64,7 +75,7 @@ fun VueltaEnCursoScreen(
     var polylinePoints by remember { mutableStateOf<List<LatLng>>(emptyList()) }
     var paraderos by remember { mutableStateOf<List<Paradero>>(emptyList()) }
     var pasajerosEsperando by remember { mutableStateOf<List<PasajeroEsperandoDto>>(emptyList()) }
-    var pasajeroSeleccionado by remember { mutableStateOf<PasajeroEsperandoDto?>(null) }
+    var grupoSeleccionado by remember { mutableStateOf<PasajeroGrupo?>(null) }
     var copilotoVozActivo by remember { mutableStateOf(true) }
     var ultimoParaderoAnunciado by remember { mutableStateOf("") }
     var showIncidenciaSheet by remember { mutableStateOf(false) }
@@ -100,46 +111,29 @@ fun VueltaEnCursoScreen(
             )
             onDispose {}
         } else {
-            val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 2000L)
-                .setMinUpdateIntervalMillis(1000L)
-                .setMinUpdateDistanceMeters(0f)
-                .setWaitForAccurateLocation(false)
-                .build()
-            val callback = object : LocationCallback() {
-                override fun onLocationResult(result: LocationResult) {
-                    val loc = result.lastLocation ?: return
-                    scope.launch {
-                        posicionesRepo.transmitirPuntoDirecto(
-                            turnoId = turnoId,
-                            lat = loc.latitude,
-                            lng = loc.longitude,
-                            velocidadKmh = if (loc.hasSpeed()) loc.speed * 3.6f else 0f,
-                            rumboGrados = if (loc.hasBearing()) loc.bearing.toInt() % 360 else 0
-                        )
-                    }
-                }
-            }
             try {
+                posicionesRepo.reactivarTurno(turnoId)
+                // TransmisionGpsService es el único transmisor GPS oficial (evita envíos duplicados y velocidad pisada a 0)
+                try {
+                    val serviceIntent = Intent(context, TransmisionGpsService::class.java).apply {
+                        putExtra(TransmisionGpsService.EXTRA_TURNO_ID, turnoId)
+                        putExtra(TransmisionGpsService.EXTRA_PLACA, turnoActual?.unidad?.placa ?: "")
+                    }
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                        context.startForegroundService(serviceIntent)
+                    } else {
+                        context.startService(serviceIntent)
+                    }
+                } catch (_: Exception) {}
+
                 fusedLocationClient.lastLocation.addOnSuccessListener { loc ->
                     if (loc != null) {
                         val realLatLng = LatLng(loc.latitude, loc.longitude)
                         cameraPositionState.position = CameraPosition.fromLatLngZoom(realLatLng, 15.2f)
-                        scope.launch {
-                            posicionesRepo.transmitirPuntoDirecto(
-                                turnoId = turnoId,
-                                lat = loc.latitude,
-                                lng = loc.longitude,
-                                velocidadKmh = if (loc.hasSpeed()) loc.speed * 3.6f else 0f,
-                                rumboGrados = if (loc.hasBearing()) loc.bearing.toInt() % 360 else 0
-                            )
-                        }
                     }
                 }
-                fusedLocationClient.requestLocationUpdates(request, callback, Looper.getMainLooper())
             } catch (_: SecurityException) {}
-            onDispose {
-                fusedLocationClient.removeLocationUpdates(callback)
-            }
+            onDispose {}
         }
     }
     suspend fun recargarDatosTurno() {
@@ -147,7 +141,7 @@ fun VueltaEnCursoScreen(
             val turnos = repository.getTurnosHoy()
             val encontrado = turnos.firstOrNull { it.turnoId == turnoId } ?: turnos.firstOrNull()
             turnoActual = encontrado
-            val rutaId = encontrado?.ruta?.id ?: 1L
+            val rutaId = encontrado?.ruta?.id ?: return
             val feature = rutaRepository.getRutaCoordenadas(rutaId)
             if (feature != null && feature.geometry.coordinates.isNotEmpty()) {
                 val pts = feature.geometry.coordinates.map { LatLng(it[1], it[0]) }
@@ -164,12 +158,13 @@ fun VueltaEnCursoScreen(
     LaunchedEffect(turnoId) {
         recargarDatosTurno()
     }
-    // Polling en tiempo real de pasajeros esperando en la línea de ruta cada 2.5 segundos
-    val rutaIdActiva = turnoActual?.ruta?.id ?: 1L
-    LaunchedEffect(rutaIdActiva) {
+    // Polling en tiempo real de pasajeros esperando la ruta activa del conductor (espera a que cargue turnoActual)
+    val rutaIdActiva = turnoActual?.ruta?.id
+    LaunchedEffect(turnoId, rutaIdActiva) {
+        val rId = rutaIdActiva ?: return@LaunchedEffect
         while (true) {
             try {
-                pasajerosEsperando = rutaRepository.getPasajerosEsperando(rutaIdActiva)
+                pasajerosEsperando = rutaRepository.getPasajerosEsperando(rId)
             } catch (_: Exception) {}
             delay(2500L)
         }
@@ -179,32 +174,15 @@ fun VueltaEnCursoScreen(
     LaunchedEffect(pasajerosEsperando, copilotoVozActivo) {
         if (copilotoVozActivo && pasajerosEsperando.isNotEmpty()) {
             val primerGrupo = pasajerosEsperando.first()
-            val paradero = primerGrupo.paraderoNombre ?: primerGrupo.nombre
+            val paradero = primerGrupo.paraderoNombre ?: "el próximo paradero"
             if (paradero != ultimoParaderoAnunciado) {
                 ultimoParaderoAnunciado = paradero
                 InnovacionHelper.anunciarPasajerosConductor(context, primerGrupo.cantidadPersonas, paradero)
             }
         }
     }
-    // Latido (heartbeat) cada 3 segundos: reenvía la última posición GPS REAL para mantener vivo el bus
-    LaunchedEffect(turnoId) {
-        while (true) {
-            delay(3000L)
-            val pos = ultimaPosicion
-            if (pos != null) {
-                posicionesRepo.transmitirPuntoDirecto(turnoId, pos.latitude, pos.longitude, velocidadKmh = 0f)
-            }
-        }
-    }
     val busLatLng = ultimaPosicion
     val placaUnidad = turnoActual?.unidad?.placa ?: "—"
-    val iconoBusConductor = remember(turnoActual?.ruta?.letra, turnoActual?.unidad?.placa, turnoActual?.ruta?.color) {
-        crearIconoBus(
-            letra = turnoActual?.ruta?.letra ?: "A",
-            placa = placaUnidad,
-            colorHex = turnoActual?.ruta?.color ?: "#16845B"
-        )
-    }
     val totalPersonasEsperando = remember(pasajerosEsperando) {
         pasajerosEsperando.sumOf { it.cantidadPersonas }
     }
@@ -214,24 +192,30 @@ fun VueltaEnCursoScreen(
             val dLat = (p.lat ?: ref.latitude) - ref.latitude
             val dLng = (p.lng ?: ref.longitude) - ref.longitude
             dLat * dLat + dLng * dLng
-        }?.nombre ?: "—"
+        }?.nombre ?: "En recorrido"
     }
+    val observedTheme by com.miempresa.rutatrujillo.data.repository.AuthRepository.themeModeFlow.collectAsState()
+    val isDarkMap = (observedTheme ?: com.miempresa.rutatrujillo.data.repository.AuthRepository.getThemeMode(context)) != 1
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
     ) {
-        val mapStyle = remember {
+        val mapStyle = remember(isDarkMap) {
             try {
-                MapStyleOptions.loadRawResourceStyle(context, R.raw.map_light)
+                MapStyleOptions.loadRawResourceStyle(
+                    context,
+                    if (isDarkMap) R.raw.map_dark else R.raw.map_light
+                )
             } catch (e: Exception) {
                 null
             }
         }
+        val mapTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 132.dp
         GoogleMap(
             modifier = Modifier.fillMaxSize(),
             cameraPositionState = cameraPositionState,
+            contentPadding = PaddingValues(top = mapTopPadding, bottom = 200.dp),
             properties = MapProperties(
                 isMyLocationEnabled = hasLocationPermission,
                 isBuildingEnabled = true,
@@ -246,7 +230,7 @@ fun VueltaEnCursoScreen(
             if (polylinePoints.isNotEmpty()) {
                 Polyline(
                     points = polylinePoints,
-                    color = Color(0xFF16845B),
+                    color = Color(0xFFA855F7),
                     width = 11f
                 )
             }
@@ -259,21 +243,37 @@ fun VueltaEnCursoScreen(
                     snippet = paradero.referencia ?: "Paradero de ruta"
                 )
             }
-            // Dibuja en tiempo real a los pasajeros que están esperando en la línea de ruta
-            pasajerosEsperando.forEach { pasajero ->
-                PasajeroEsperandoMarker(
-                    pasajero = pasajero,
-                    onClick = { seleccionado ->
-                        pasajeroSeleccionado = seleccionado
-                    }
-                )
+            // Dibuja en tiempo real pasajeros anónimos esperando la ruta activa (agrupados por zona para soportar alta demanda)
+            val pasajerosAgrupados = remember(pasajerosEsperando) {
+                agruparPasajerosPorZona(pasajerosEsperando)
             }
-            // Dibuja el ícono del bus exactamente en la coordenada GPS real del conductor
+            pasajerosAgrupados.forEach { grupo ->
+                key(grupo.dto.pasajeroKey) {
+                    PasajeroEsperandoMarker(
+                        pasajero = grupo.dto,
+                        onClick = {
+                            grupoSeleccionado = grupo
+                        }
+                    )
+                }
+            }
+            // Dibuja el ícono del bus DENTRO de GoogleMap (cuando IBitmapDescriptorFactory ya está inicializado)
             if (busLatLng != null) {
+                val iconoBusConductor = remember(turnoActual?.ruta?.letra, placaUnidad, turnoActual?.ruta?.color) {
+                    try {
+                        crearIconoBus(
+                            letra = turnoActual?.ruta?.letra ?: "A",
+                            placa = placaUnidad,
+                            colorHex = turnoActual?.ruta?.color ?: "#A855F7"
+                        )
+                    } catch (e: Exception) {
+                        null
+                    }
+                }
                 Marker(
                     state = MarkerState(position = busLatLng),
                     title = "🚌 Mi Unidad $placaUnidad (En Vivo)",
-                    snippet = "Línea ${turnoActual?.ruta?.letra ?: "A"} • Coord: ${"%.5f".format(busLatLng.latitude)}, ${"%.5f".format(busLatLng.longitude)}",
+                    snippet = "Línea ${turnoActual?.ruta?.letra ?: "—"} • Coord: ${"%.5f".format(busLatLng.latitude)}, ${"%.5f".format(busLatLng.longitude)}",
                     icon = iconoBusConductor,
                     anchor = Offset(0.5f, 0.82f)
                 )
@@ -360,9 +360,10 @@ fun VueltaEnCursoScreen(
                     }
                 }
             }
-            // Tarjeta flotante cuando el conductor toca un pasajero esperando en el mapa
-            val selPasajero = pasajeroSeleccionado
-            if (selPasajero != null) {
+            // Tarjeta flotante cuando el conductor toca un pasajero o grupo esperando en el mapa
+            val selGrupo = grupoSeleccionado
+            val selPasajero = selGrupo?.dto
+            if (selGrupo != null && selPasajero != null) {
                 Spacer(modifier = Modifier.height(10.dp))
                 Card(
                     shape = RoundedCornerShape(16.dp),
@@ -389,7 +390,11 @@ fun VueltaEnCursoScreen(
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
                                 Text(
-                                    "🙋 ${selPasajero.nombre} (${selPasajero.cantidadPersonas} pas.)",
+                                    if (selPasajero.cantidadPersonas > 1) {
+                                        "🙋 ${selPasajero.cantidadPersonas} pasajeros esperando"
+                                    } else {
+                                        "🙋 Pasajero esperando"
+                                    },
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp,
                                     color = Color(0xFF1E293B)
@@ -405,12 +410,18 @@ fun VueltaEnCursoScreen(
                             onClick = {
                                 scope.launch {
                                     try {
-                                        rutaRepository.retirarPasajeroEsperando(selPasajero.pasajeroKey)
-                                        pasajerosEsperando = rutaRepository.getPasajerosEsperando(rutaIdActiva)
-                                        pasajeroSeleccionado = null
-                                        snackbarHostState.showSnackbar("Pasajero abordó la unidad")
+                                        // Retirar TODOS los integrantes del grupo (no solo el primero)
+                                        selGrupo.pasajeroKeys.forEach { key ->
+                                            try { rutaRepository.retirarPasajeroEsperando(key) } catch (_: Exception) {}
+                                        }
+                                        val rId = rutaIdActiva
+                                        if (rId != null) {
+                                            pasajerosEsperando = rutaRepository.getPasajerosEsperando(rId)
+                                        }
+                                        grupoSeleccionado = null
+                                        snackbarHostState.showSnackbar("Pasajeros abordaron la unidad")
                                     } catch (_: Exception) {
-                                        pasajeroSeleccionado = null
+                                        grupoSeleccionado = null
                                     }
                                 }
                             },
@@ -441,7 +452,7 @@ fun VueltaEnCursoScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             Column {
                                 Text("Incidencia activa en tu ruta", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFFB91C1C))
-                                Text("Visible en vivo para pasajeros y central Django", fontSize = 11.sp, color = Color(0xFF7F1D1D))
+                                Text("Visible en tiempo real para pasajeros y central operativa", fontSize = 11.sp, color = Color(0xFF7F1D1D))
                             }
                         }
                         TextButton(
@@ -469,7 +480,26 @@ fun VueltaEnCursoScreen(
                 .align(Alignment.TopCenter)
                 .padding(top = 150.dp)
         )
-        // Bottom Sheet Card
+        // Bottom Sheet Card Deslizable con el dedo (Swipe Down / Up)
+        val densityConductor = LocalDensity.current
+        val peekConductorPx = with(densityConductor) { 68.dp.toPx() }
+        var conductorSheetHeightPx by remember { mutableIntStateOf(0) }
+        var isConductorSheetCollapsed by remember { mutableStateOf(false) }
+        var conductorDragDeltaPx by remember { mutableFloatStateOf(0f) }
+        var isDraggingConductorSheet by remember { mutableStateOf(false) }
+
+        val maxConductorCollapsePx = (conductorSheetHeightPx - peekConductorPx).coerceAtLeast(0f)
+        val baseConductorOffsetPx = if (isConductorSheetCollapsed) maxConductorCollapsePx else 0f
+        val liveConductorOffsetPx = (baseConductorOffsetPx + conductorDragDeltaPx).coerceIn(0f, maxConductorCollapsePx.coerceAtLeast(1f))
+        val animatedConductorOffsetPx by animateFloatAsState(
+            targetValue = if (isDraggingConductorSheet) liveConductorOffsetPx else baseConductorOffsetPx,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            ),
+            label = "conductorBottomSheetOffset"
+        )
+
         Card(
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -477,9 +507,42 @@ fun VueltaEnCursoScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
+                .offset { IntOffset(0, animatedConductorOffsetPx.roundToInt()) }
+                .onSizeChanged { size ->
+                    if (size.height > 0) conductorSheetHeightPx = size.height
+                }
+                .pointerInput(maxConductorCollapsePx) {
+                    detectVerticalDragGestures(
+                        onDragStart = {
+                            isDraggingConductorSheet = true
+                            conductorDragDeltaPx = 0f
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+                            conductorDragDeltaPx += dragAmount
+                        },
+                        onDragEnd = {
+                            val threshold = (maxConductorCollapsePx * 0.2f).coerceAtLeast(36f)
+                            isConductorSheetCollapsed = when {
+                                !isConductorSheetCollapsed && conductorDragDeltaPx > threshold -> true
+                                isConductorSheetCollapsed && conductorDragDeltaPx < -threshold -> false
+                                else -> (baseConductorOffsetPx + conductorDragDeltaPx) > (maxConductorCollapsePx * 0.5f)
+                            }
+                            conductorDragDeltaPx = 0f
+                            isDraggingConductorSheet = false
+                        },
+                        onDragCancel = {
+                            conductorDragDeltaPx = 0f
+                            isDraggingConductorSheet = false
+                        }
+                    )
+                }
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+            Column(
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .padding(16.dp)
+            ) {
                 Box(
                     modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.Center
@@ -494,7 +557,7 @@ fun VueltaEnCursoScreen(
                 Spacer(modifier = Modifier.height(10.dp))
                 Column {
                     Text(
-                        "Salida ${turnoActual?.horaSalidaReal ?: turnoActual?.horaSalidaProgramada ?: "06:00"} • Llegada estim. ${turnoActual?.horaLlegadaEstimada ?: "06:55"}",
+                        "Salida ${turnoActual?.horaSalidaReal ?: turnoActual?.horaSalidaProgramada ?: "—"} • Llegada estim. ${turnoActual?.horaLlegadaEstimada ?: "—"}",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -506,7 +569,7 @@ fun VueltaEnCursoScreen(
                     val proximoPasajero = pasajerosEsperando.firstOrNull()
                     if (proximoPasajero != null) {
                         Text(
-                            "🙋 Pasajeros en ruta: $totalPersonasEsperando esperando (Próx.: ${proximoPasajero.paraderoNombre ?: proximoPasajero.nombre})",
+                            "🙋 Pasajeros en tu ruta: $totalPersonasEsperando esperando (Próx.: ${proximoPasajero.paraderoNombre ?: "En ruta"})",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Color(0xFFB45309)
@@ -561,19 +624,26 @@ fun VueltaEnCursoScreen(
                     }
                     Button(
                         onClick = {
-                            scope.launch {
+                            if (!isEnding) {
                                 isEnding = true
-                                try {
-                                    val stopIntent = Intent(context, TransmisionGpsService::class.java).apply {
-                                        action = TransmisionGpsService.ACCION_DETENER
+                                scope.launch {
+                                    try {
+                                        // 1. Notificar cierre a la API central primero para no dejar el turno colgado en BD
+                                        val resumen = repository.finalizarVuelta(turnoId)
+
+                                        // 2. Detener servicio GPS y limpiar cola local
+                                        val stopIntent = Intent(context, TransmisionGpsService::class.java).apply {
+                                            action = TransmisionGpsService.ACCION_DETENER
+                                        }
+                                        try { context.startService(stopIntent) } catch (_: Exception) {}
+                                        try { context.stopService(Intent(context, TransmisionGpsService::class.java)) } catch (_: Exception) {}
+                                        posicionesRepo.limpiarTurnoFinalizado(turnoId)
+                                        onFinalizarVuelta(resumen)
+                                    } catch (e: Exception) {
+                                        snackbarHostState.showSnackbar("No se pudo finalizar la vuelta. Verifica tu conexión e intenta de nuevo.")
+                                    } finally {
+                                        isEnding = false
                                     }
-                                    context.startService(stopIntent)
-                                    val resumen = repository.finalizarVuelta(turnoId)
-                                    onFinalizarVuelta(resumen)
-                                } catch (e: Exception) {
-                                    onFinalizarVuelta(null)
-                                } finally {
-                                    isEnding = false
                                 }
                             }
                         },
@@ -606,7 +676,7 @@ fun VueltaEnCursoScreen(
                                 lng = busLatLng?.longitude
                             )
                             recargarDatosTurno()
-                            snackbarHostState.showSnackbar("Incidencia enviada a Django y Alertas de Pasajeros")
+                            snackbarHostState.showSnackbar("Incidencia registrada y publicada en tiempo real")
                         } catch (e: Exception) {
                             snackbarHostState.showSnackbar("No se pudo enviar la incidencia")
                         }

@@ -8,6 +8,7 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Offset
 import com.google.android.gms.maps.model.BitmapDescriptor
@@ -15,8 +16,12 @@ import com.google.android.gms.maps.model.BitmapDescriptorFactory
 import com.google.android.gms.maps.model.LatLng
 import com.google.maps.android.compose.Marker
 import com.google.maps.android.compose.MarkerState
+import com.google.maps.android.compose.rememberMarkerState
 import com.miempresa.rutatrujillo.feature.mapa.data.PasajeroEsperandoDto
 import com.miempresa.rutatrujillo.feature.mapa.data.UnidadPosicionDto
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * Dibuja un autobús en 2D frontal, limpio, formal y de alta definición,
@@ -29,11 +34,11 @@ fun crearIconoBus(
     colorHex: String? = "#16845B",
     velocidadKmh: Float? = null
 ): BitmapDescriptor {
-    val labelPlaca = if (!placa.isNullOrBlank()) placa else "T4A-812"
+    val labelPlaca = if (!placa.isNullOrBlank()) placa else "EN RUTA"
     val lineaLabel = "L-${letra.uppercase()}"
     val badgeTexto = "$lineaLabel · $labelPlaca"
 
-    val w = 180
+    val w = 240
     val h = 150
     val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
@@ -108,7 +113,7 @@ fun crearIconoBus(
         typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
         textAlign = Paint.Align.CENTER
     }
-    canvas.drawText("LÍNEA ${letra.uppercase()} · N.CALIF", cx, 66f, ledTextPaint)
+    canvas.drawText("LÍNEA ${letra.uppercase()} · TRUXIGO", cx, 66f, ledTextPaint)
 
     // 6. Parabrisas Panorámico 2D con cristal celeste y reflejo
     val glassPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -342,13 +347,13 @@ fun BusMarker(
     }
     val placaLabel = if (!unidad.placa.isNullOrBlank()) " (${unidad.placa})" else ""
     val proxLabel = if (!unidad.proximoParadero.isNullOrBlank()) {
-        " • Próx: ${unidad.proximoParadero} (${unidad.etaMin ?: 2} min)"
+        " • Próx: ${unidad.proximoParadero} (${unidad.etaMin ?: 1} min)"
     } else ""
 
     Marker(
         state = MarkerState(position = LatLng(unidad.lat, unidad.lng)),
-        title = "🚌 Línea ${unidad.letra}$placaLabel • ${if (unidad.enVivo) "GPS en vivo" else "Hace 2 min"}",
-        snippet = "${unidad.conductorNombre ?: "En ruta"} • ${unidad.velocidadKmh?.toInt() ?: 28} km/h$proxLabel",
+        title = "🚌 Línea ${unidad.letra}$placaLabel • ${if (unidad.enVivo) "GPS en vivo" else " Señal reciente"}",
+        snippet = "${unidad.conductorNombre ?: "En ruta"} • ${unidad.velocidadKmh?.toInt() ?: 0} km/h$proxLabel",
         icon = icon,
         anchor = Offset(0.5f, 0.94f),
         alpha = if (unidad.enVivo) 1.0f else 0.75f,
@@ -359,11 +364,96 @@ fun BusMarker(
     )
 }
 
+/**
+ * Evita que 2 o más pasajeros en el mismo paradero (o probando juntos) se tapen entre sí
+ * distribuyéndolos en un micro-anillo de ~14 m cuando están a menos de 10 m de distancia.
+ */
+fun calcularPosicionPasajeroSinSolape(
+    pasajeros: List<PasajeroEsperandoDto>,
+    index: Int
+): LatLng {
+    val actual = pasajeros[index]
+    val cercanos = pasajeros.withIndex().filter { (_, otro) ->
+        abs(otro.lat - actual.lat) < 0.00010 && abs(otro.lng - actual.lng) < 0.00010
+    }
+    if (cercanos.size <= 1) return LatLng(actual.lat, actual.lng)
+    val posEnGrupo = cercanos.indexOfFirst { it.index == index }.coerceAtLeast(0)
+    val angulo = (2.0 * Math.PI * posEnGrupo) / cercanos.size
+    val radioDeg = 0.00013
+    return LatLng(
+        actual.lat + radioDeg * cos(angulo),
+        actual.lng + radioDeg * sin(angulo)
+    )
+}
+
+/**
+ * Grupo de pasajeros esperando en una misma zona (~80 m) conservando todas las pasajeroKeys
+ * para que al pulsar "Abordó" se retiren todos los integrantes del grupo.
+ */
+data class PasajeroGrupo(
+    val dto: PasajeroEsperandoDto,
+    val pasajeroKeys: List<String>
+)
+
+fun agruparPasajerosPorZona(
+    pasajeros: List<PasajeroEsperandoDto>
+): List<PasajeroGrupo> {
+    if (pasajeros.isEmpty()) return emptyList()
+    val usados = BooleanArray(pasajeros.size)
+    val grupos = mutableListOf<PasajeroGrupo>()
+    val umbralDeg = 0.00072 // ~80 metros
+    for (i in pasajeros.indices) {
+        if (usados[i]) continue
+        usados[i] = true
+        val base = pasajeros[i]
+        var sumaLat = base.lat
+        var sumaLng = base.lng
+        var totalPersonas = base.cantidadPersonas.coerceAtLeast(1)
+        var cuenta = 1
+        val keys = mutableListOf(base.pasajeroKey)
+        for (j in i + 1 until pasajeros.size) {
+            if (usados[j]) continue
+            val otro = pasajeros[j]
+            if (abs(otro.lat - base.lat) <= umbralDeg && abs(otro.lng - base.lng) <= umbralDeg) {
+                usados[j] = true
+                sumaLat += otro.lat
+                sumaLng += otro.lng
+                totalPersonas += otro.cantidadPersonas.coerceAtLeast(1)
+                keys.add(otro.pasajeroKey)
+                cuenta++
+            }
+        }
+        grupos.add(
+            PasajeroGrupo(
+                dto = base.copy(
+                    nombre = "Pasajero esperando",
+                    lat = sumaLat / cuenta,
+                    lng = sumaLng / cuenta,
+                    cantidadPersonas = totalPersonas
+                ),
+                pasajeroKeys = keys
+            )
+        )
+    }
+    return grupos
+}
+
 @Composable
 fun PasajeroEsperandoMarker(
     pasajero: PasajeroEsperandoDto,
+    positionOverride: LatLng? = null,
+    titleOverride: String? = null,
     onClick: (PasajeroEsperandoDto) -> Unit = {}
 ) {
+    val targetPos = positionOverride ?: LatLng(pasajero.lat, pasajero.lng)
+    val markerState = rememberMarkerState(
+        key = pasajero.pasajeroKey,
+        position = targetPos
+    )
+    LaunchedEffect(targetPos) {
+        markerState.position = targetPos
+    }
+
     val icon = remember(pasajero.cantidadPersonas, pasajero.enVivoApp) {
         crearIconoPasajero(
             cantidad = pasajero.cantidadPersonas,
@@ -371,12 +461,19 @@ fun PasajeroEsperandoMarker(
         )
     }
 
+    val tituloAnonimo = titleOverride ?: if (pasajero.cantidadPersonas > 1) {
+        "🙋 ${pasajero.cantidadPersonas} pasajeros esperando"
+    } else {
+        "🙋 Pasajero esperando"
+    }
+
     Marker(
-        state = MarkerState(position = LatLng(pasajero.lat, pasajero.lng)),
-        title = "🙋 ${pasajero.nombre} (${pasajero.cantidadPersonas} pasajero${if (pasajero.cantidadPersonas > 1) "s" else ""})",
+        state = markerState,
+        title = tituloAnonimo,
         snippet = "${pasajero.paraderoNombre ?: "En línea de ruta"} • ${pasajero.tiempoEspera ?: "Esperando unidad"}",
         icon = icon,
         anchor = Offset(0.5f, 0.92f),
+        zIndex = 2f,
         onClick = {
             onClick(pasajero)
             false
